@@ -6,6 +6,8 @@ drips, and the fog slowly clears. Wipe it with an open palm, take a photo, or le
 message that only shows up when someone breathes on the glass. Decorate it with stickers and
 three moods: a steamy bathroom, a frosty window and a rainy night.
 
+**[Try it](https://aya04la.github.io/fog-mirror/)**, with or without a camera.
+
 Everything runs in the browser. Video and sound are never uploaded.
 
 ## Run it
@@ -119,6 +121,8 @@ frame (this overstates the cost a little). Window 809x842, one sticker, 3 s per 
 So on this GPU, expect roughly 24 to 29 frames per second with the camera on.
 
 ## Deploy
+
+Every push to `main` that passes the checks is deployed to GitHub Pages.
 
 `npm run build` writes a static site to `dist/`, which any free static host can serve
 (GitHub Pages, Cloudflare Pages, Netlify, Vercel). It must be served over HTTPS, or browsers
