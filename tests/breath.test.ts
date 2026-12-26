@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { BreathDetector, levelDb, voicing, type Sound } from '../src/breath';
+
+const RATE = 48000;
+const N = 2048;
+
+function seeded(seed: number) {
+  return () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+}
+/** Breath: white noise through a gentle low-pass, as an open mouth shapes it. */
+function breath(seed: number) {
+  const rnd = seeded(seed);
+  let y = 0;
+  return Float32Array.from({ length: N }, () => (y += 0.35 * ((rnd() - 0.5) * 0.4 - y)));
+}
+/** Vowel: a harmonic series at pitch f0 plus a little breath noise. */
+function vowel(f0: number, seed = 5) {
+  const rnd = seeded(seed);
+  return Float32Array.from({ length: N }, (_, i) => {
+    let s = 0;
+    for (let h = 1; h <= 12; h++) s += Math.sin((2 * Math.PI * f0 * h * i) / RATE) / h;
+    return s * 0.1 + (rnd() - 0.5) * 0.03;
+  });
+}
+
+const DT = 1 / 60;
+const openMouth = { center: { x: 0.5, y: 0.5 }, open: 0.3 };
+const shut = { center: { x: 0.5, y: 0.5 }, open: 0.02 };
+const quiet: Sound = { db: -60, voicing: 0.2 };
+const ha: Sound = { db: -42, voicing: 0.25 };
+
+function run(d: BreathDetector, mouth: typeof openMouth | null, sound: Sound | null, seconds: number) {
+  let peak = 0;
+  for (let t = 0; t < seconds; t += DT) peak = Math.max(peak, d.update(mouth, sound, DT));
+  return peak;
+}
+
+describe('voicing', () => {
+  it('separates breath noise from vowels at every pitch', () => {
+    for (let seed = 1; seed <= 25; seed++) expect(voicing(breath(seed * 7919), RATE)).toBeLessThan(0.5);
+    for (const f0 of [90, 120, 180, 240, 320]) expect(voicing(vowel(f0), RATE)).toBeGreaterThan(0.75);
+  });
+  it('measures level in dB', () => {
+    expect(levelDb(new Float32Array(N).fill(0.1))).toBeCloseTo(-20, 1);
+  });
+});
+
+describe('BreathDetector', () => {
+  const ready = () => { const d = new BreathDetector(); run(d, shut, quiet, 1); return d; };
+
+  it('fires on an open-mouthed breath', () => {
+    expect(run(ready(), openMouth, ha, 0.5)).toBeGreaterThan(0.5);
+  });
+  it('ignores talking', () => {
+    expect(run(ready(), openMouth, { db: -30, voicing: 0.9 }, 2)).toBe(0);
+  });
+  it('ignores a yawn, noise with the mouth shut, and no face', () => {
+    expect(run(ready(), openMouth, quiet, 2)).toBe(0);
+    expect(run(ready(), shut, ha, 2)).toBe(0);
+    expect(run(ready(), null, ha, 2)).toBe(0);
+  });
+  it('ignores clicks shorter than the hold time', () => {
+    expect(run(ready(), openMouth, ha, 0.05)).toBe(0);
+  });
+  it('stops after the breath ends', () => {
+    const d = ready();
+    run(d, openMouth, ha, 0.5);
+    run(d, shut, quiet, 1.5);
+    expect(d.intensity).toBe(0);
+  });
+  it('sustains a long breath instead of learning it as noise', () => {
+    const d = ready();
+    run(d, openMouth, ha, 4);
+    expect(d.intensity).toBeGreaterThan(0.4);
+  });
+  it('adapts to a steady fan, then still hears a breath over it', () => {
+    const d = ready();
+    run(d, shut, { db: -45, voicing: 0.2 }, 6);
+    expect(run(d, openMouth, { db: -45, voicing: 0.2 }, 1)).toBe(0);
+    expect(run(d, openMouth, { db: -30, voicing: 0.2 }, 0.5)).toBeGreaterThan(0.4);
+  });
+  it('falls back to a wide-open mouth when there is no mic', () => {
+    expect(run(new BreathDetector(), openMouth, null, 1)).toBe(0);
+    expect(run(new BreathDetector(), { ...openMouth, open: 0.6 }, null, 1)).toBeGreaterThan(0.5);
+  });
+});

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="description" content="Your camera as a bathroom mirror. Breathe on it to fog the glass, pinch to draw." />
+    <meta name="theme-color" content="#17383c" />
+    <title>Fog Mirror</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23b9cccd'/><path d='M9 7v18M9 17q7-7 11 0v8' fill='none' stroke='%2317383c' stroke-width='4' stroke-linecap='round'/></svg>" />
+  </head>
+  <body data-mode="intro">
+    <canvas id="glass" aria-label="Mirror. Drag to draw in the fog."></canvas>
+    <video id="video" playsinline muted hidden></video>
+    <div id="cursor" aria-hidden="true"></div>
+
+    <main id="welcome">
+      <h1>Fog Mirror</h1>
+      <p id="tagline">Breathe on the glass, then pinch to draw in the fog.</p>
+      <p id="error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="start" class="primary">Use camera and mic</button>
+        <button id="demo">Try without a camera</button>
+      </div>
+      <p class="note">Video and sound never leave your device.</p>
+    </main>
+
+    <p id="hint" role="status"></p>
+
+    <div id="toolbar" role="toolbar" aria-label="Mirror controls">
+      <label for="sensitivity">Breath sensitivity</label>
+      <input id="sensitivity" type="range" min="0" max="1" step="0.05" value="0.5" />
+      <button id="breathe">Breathe</button>
+      <button id="photo">Photo</button>
+      <button id="message">Message</button>
+      <button id="decorate-open">Decorate</button>
+      <button id="clear">Clear</button>
+      <button id="stop">Stop</button>
+    </div>
+
+    <div id="composer" role="group" aria-label="Write a hidden message">
+      <input id="message-text" type="text" maxlength="60" placeholder="Hidden message" aria-label="Hidden message" autocomplete="off" enterkeyhint="done" />
+      <div class="row">
+        <button id="message-undo">Undo stroke</button>
+        <button id="message-cancel">Cancel</button>
+        <button id="message-share" class="primary">Copy link</button>
+      </div>
+    </div>
+
+    <div id="decorate" role="group" aria-label="Decorate the mirror">
+      <fieldset>
+        <legend>Mood</legend>
+        <label><input type="radio" name="mood" value="bathroom" autocomplete="off" checked /><span>Bathroom</span></label>
+        <label><input type="radio" name="mood" value="frost" autocomplete="off" /><span>Frost</span></label>
+        <label><input type="radio" name="mood" value="night" autocomplete="off" /><span>Rainy night</span></label>
+      </fieldset>
+      <div id="sticker-tray" role="group" aria-label="Stickers"></div>
+      <div class="row">
+        <button id="stickers-clear">Remove stickers</button>
+        <button id="decorate-done" class="primary">Done</button>
+      </div>
+    </div>
+
+    <div id="photo-card" role="group" aria-label="Your photo">
+      <img id="photo-image" alt="Your mirror photo" />
+      <div class="row">
+        <button id="photo-close">Close</button>
+        <button id="photo-share">Share</button>
+        <a id="photo-save" class="button primary" download="fog-mirror.jpg">Save</a>
+      </div>
+    </div>
+
+    <div id="countdown" aria-live="assertive" hidden></div>
+    <div id="flash" aria-hidden="true"></div>
+    <pre id="debug" hidden></pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
