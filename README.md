@@ -2,7 +2,7 @@
 
 Your camera as a bathroom mirror. Say "haaa" and the glass fogs where your mouth is.
 Pinch your thumb and finger to draw in the fog. The water you push aside runs down in
-drips, and the fog slowly clears. Wipe it with an open palm, take a photo, or leave a hidden
+drips, and the fog slowly clears. Wipe it with your hand, take a photo, or leave a hidden
 message that only shows up when someone breathes on the glass. Decorate it with stickers and
 three moods: a steamy bathroom, a frosty window and a rainy night.
 
@@ -24,7 +24,8 @@ Open the printed address and allow the camera and mic. Other commands: `npm test
 |---|---|
 | Open your mouth wide and breathe "haaa", or blow | Fog the glass; a longer breath spreads wider |
 | Pinch and move | Draw |
-| Hold an open hand still, then move it | Wipe a wide patch (or Shift + drag) |
+| Close your hand and move it | Wipe a wide patch (or Shift + drag) |
+| Hold an open hand still, then move it | Wipe too, at the same width |
 | Photo | Three-second countdown, then save or share |
 | Message | Type or draw, then copy a link that hides it in the fog |
 | Decorate | Pick a mood, add stickers |
@@ -49,7 +50,7 @@ mic ────┼─ loudness, voicing ─────────────
 |---|---|
 | `src/breath.ts` | Decides whether a sound and a mouth make a "ha" |
 | `src/pinch.ts`, `src/smoothing.ts` | Pinch state, jitter filter, curve smoothing |
-| `src/palm.ts` | Open-palm detection and wipe size |
+| `src/palm.ts` | Closed-hand and open-palm wiping, wipe size |
 | `src/message.ts` | Hidden messages: link format, layout |
 | `src/moods.ts`, `src/stickers.ts` | Mood settings; sticker art and movement |
 | `src/fog-model.ts`, `src/drips.ts` | Fog constants, coarse CPU fog, drips |
@@ -77,7 +78,8 @@ texture rounds to zero, so the fog would never clear.
 
 **Telling gestures apart.** A hand opens every time it stops pinching, so a naive palm wipe
 erases the drawing you just finished. Wiping needs an open hand that rests for 0.3 s, then
-moves, and it is blocked for 0.9 s after a pinch. A pinch on a sticker moves it only if the
+moves, and it is blocked for 0.9 s after a pinch. A
+closed hand wipes after 0.15 s without resting, and overrides the pinch it resembles. A pinch on a sticker moves it only if the
 sticker is visible; if fog covers it, the pinch draws and uncovers it.
 
 **Moods.** Each mood is a few numbers that ease into one another. Frost creeps in from the

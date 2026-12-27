@@ -6,7 +6,7 @@ import { videoToGlass, type Point, type Segment } from './geometry';
 import { Glass } from './glass';
 import { decode, encode, isEmpty, MAX_POINTS, paintMask, type Message } from './message';
 import { MoodBlend, type MoodName } from './moods';
-import { isOpenPalm, PalmDetector, palmPoint, palmRadius } from './palm';
+import { FistDetector, isFist, isOpenPalm, PalmDetector, palmPoint, palmRadius } from './palm';
 import { PinchDetector, pinchPoint, pinchRatio } from './pinch';
 import { handwriting, paintRoom } from './scene';
 import { Ear, Eye, openStream } from './sensors';
@@ -254,6 +254,7 @@ function writeIntro(): boolean {
 
 const pinch = new PinchDetector();
 const palm = new PalmDetector();
+const fist = new FistDetector();
 const handPen = new Stroke(BRUSH);
 const palmPen = new Stroke(WIDE_BRUSH);
 const palmX = new OneEuro();
@@ -271,12 +272,16 @@ let hasBreathed = false;
 
 function followHand(hand: Point[] | null, aspect: number, now: number, dt: number) {
   pinchGap = hand && pinchRatio(hand, aspect);
-  const down = pinch.update(pinchGap, now);
+  const closed = hand !== null && !draft && isFist(hand, aspect);
+  const wasScrubbing = fist.wiping;
+  const scrubbing = fist.update(closed, now);
+  // A fist also brings thumb and index together, so it must not start a line.
+  const down = pinch.update(scrubbing || (closed && !pinch.pinched) ? Infinity : pinchGap, now);
   if (down) palm.block(now);
-  const center = hand && !draft && isOpenPalm(hand, aspect)
+  const center = hand && !draft && (scrubbing || isOpenPalm(hand, aspect))
     ? videoToGlass(palmPoint(hand), aspect, glass.aspect) : null;
   const wasArmed = palm.armed;
-  const wiping = palm.update(center, now);
+  const wiping = palm.update(scrubbing ? null : center, now) || scrubbing;
   if (hand) {
     const raw = videoToGlass(pinchPoint(hand), aspect, glass.aspect);
     if (penFilter.jumped(raw)) {
@@ -297,8 +302,8 @@ function followHand(hand: Point[] | null, aspect: number, now: number, dt: numbe
     const h = canvas.clientHeight;
     let at = p;
     let scale = down ? 1 : 2.4 - 1.2 * pinch.closeness;
-    if (palm.armed && center) {
-      if (!wasArmed) { palmX.reset(); palmY.reset(); }
+    if ((palm.armed || scrubbing) && center) {
+      if (!wasArmed && !wasScrubbing) { palmX.reset(); palmY.reset(); }
       at = { x: palmX.next(center.x, dt), y: palmY.next(center.y, dt) };
       palmPen.radius = palmRadius(hand, aspect, glass.aspect);
       // Less drip per area than a fingertip, or a palm would start a waterfall.
@@ -415,7 +420,7 @@ function frame(now: number) {
     glass.setImage(video, w, h);
     if (eye) {
       const t = performance.now();
-      const sight = eye.look(video, t, pinch.pinched ? 6 : handSeen ? 3 : 2);
+      const sight = eye.look(video, t, pinch.pinched || fist.wiping ? 6 : handSeen ? 3 : 2);
       looking = performance.now() - t;
       if (sight.face !== undefined) mouth = sight.face && readMouth(sight.face, w / h);
       if (sight.hand !== undefined) {
@@ -474,7 +479,7 @@ function frame(now: number) {
       `sound    ${sound ? `${(sound.db - breath.noiseFloor).toFixed(1)} dB over room (needs ${breath.thresholdDb.toFixed(1)})` : 'no mic'}`,
       `voicing  ${sound ? sound.voicing.toFixed(2) : '-'}`,
       `breath   ${strength.toFixed(2)}`,
-      `palm     ${palm.wiping ? 'wiping' : palm.armed ? 'ready' : '-'}`,
+      `palm     ${fist.wiping ? 'closed hand wiping' : palm.wiping ? 'wiping' : palm.armed ? 'ready' : '-'}`,
       `pinch    ${pinch.pinched ? 'down' : 'up'} (gap ${pinchGap?.toFixed(2) ?? '-'})`,
     ].join('\n');
   }
@@ -546,7 +551,7 @@ function updateHint() {
     if (!eye) text = 'Getting ready to see your hands…';
     else if (!hasBreathed) text = ear ? 'Open your mouth wide and breathe out: “haaa”' : 'No microphone. Open your mouth wide to fog the glass';
     else if (!hasDrawn) text = message ? '' : 'Pinch your thumb and finger to draw';
-    else if (canWipe) text = 'To wipe, hold your open hand still, then move it';
+    else if (canWipe) text = 'To wipe, close your hand and move it over the glass';
   }
   // Keep the old words while the pill fades out.
   if (text && hint.textContent !== text) hint.textContent = text;

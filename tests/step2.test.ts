@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../src/geometry';
 import { decode, encode, MAX_POINTS, MAX_TEXT, thin, wrap } from '../src/message';
-import { AFTER_PINCH_MS, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius } from '../src/palm';
+import { AFTER_PINCH_MS, FIST_GRACE_MS, FIST_HOLD_MS, FistDetector, isFist, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius } from '../src/palm';
 
 /** Upright hand; curl 0 = straight fingers, 1 = tips folded back to the palm. */
 function hand(curl: number, thumbOnIndex = false): Point[] {
@@ -22,6 +22,28 @@ describe('palm', () => {
     expect(isOpenPalm(hand(0), 1)).toBe(true);
     expect(isOpenPalm(hand(1), 1)).toBe(false);
     expect(isOpenPalm(hand(0, true), 1)).toBe(false);
+  });
+  it('tells a fist from an open hand and from a pinch with curled fingers', () => {
+    expect(isFist(hand(1), 1)).toBe(true);
+    expect(isFist(hand(0), 1)).toBe(false);
+    const pinching = hand(1);
+    pinching[8] = { x: 0.4, y: 0.5 };
+    pinching[4] = { x: 0.39, y: 0.5 };
+    expect(isFist(pinching, 1)).toBe(false);
+  });
+  it('wipes with a held fist, through a dropout, until it opens', () => {
+    const d = new FistDetector();
+    expect(d.update(true, 0)).toBe(false);
+    expect(d.update(true, FIST_HOLD_MS)).toBe(true);
+    expect(d.update(false, FIST_HOLD_MS + 50)).toBe(true);
+    expect(d.update(true, FIST_HOLD_MS + 90)).toBe(true);
+    expect(d.update(false, FIST_HOLD_MS + 91 + FIST_GRACE_MS)).toBe(false);
+  });
+  it('ignores a fist seen for a single frame', () => {
+    const d = new FistDetector();
+    d.update(true, 0);
+    d.update(false, 40);
+    expect(d.update(true, FIST_HOLD_MS + 10)).toBe(false);
   });
   const here = { x: 0.5, y: 0.5 };
   const moved = { x: 0.6, y: 0.5 };

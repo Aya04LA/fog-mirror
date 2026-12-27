@@ -49,6 +49,41 @@ export class PalmDetector {
   }
 }
 
+export const FIST_HOLD_MS = 150;
+export const FIST_GRACE_MS = 200;
+
+/**
+ * All four fingertips folded back toward the wrist. The index matters most: a pinch
+ * often curls the other three, but keeps the index tip out to meet the thumb.
+ */
+export function isFist(hand: readonly Point[], videoAspect: number): boolean {
+  const at = (i: number): Point => ({ x: hand[i].x * videoAspect, y: hand[i].y });
+  const wrist = at(0);
+  return FINGERS.every(([tip, joint]) => dist(at(tip), wrist) < 0.9 * dist(at(joint), wrist));
+}
+
+/**
+ * A closed hand wipes at once, with no need to rest first: unlike an open hand, nobody
+ * makes a fist by accident after a pinch. It must only last long enough to be real.
+ */
+export class FistDetector {
+  wiping = false;
+  private since: number | null = null;
+  private lastSeen = -Infinity;
+
+  update(fist: boolean, now: number): boolean {
+    if (fist) {
+      this.since ??= now;
+      this.lastSeen = now;
+      this.wiping ||= now - this.since >= FIST_HOLD_MS;
+    } else if (!this.wiping || now - this.lastSeen > FIST_GRACE_MS) {
+      this.since = null;
+      this.wiping = false;
+    }
+    return this.wiping;
+  }
+}
+
 /** Centre of the palm, in normalized video coordinates. */
 export const palmPoint = (hand: readonly Point[]): Point => ({
   x: (hand[0].x + hand[5].x + hand[17].x) / 3,
