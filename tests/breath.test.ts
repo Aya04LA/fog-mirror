@@ -24,8 +24,9 @@ function vowel(f0: number, seed = 5) {
 }
 
 const DT = 1 / 60;
-const openMouth = { center: { x: 0.5, y: 0.5 }, open: 0.3 };
-const shut = { center: { x: 0.5, y: 0.5 }, open: 0.02 };
+const openMouth = { center: { x: 0.5, y: 0.5 }, open: 0.3, width: 0.55 };
+const shut = { center: { x: 0.5, y: 0.5 }, open: 0.02, width: 0.55 };
+const pursed = { center: { x: 0.5, y: 0.5 }, open: 0.05, width: 0.36 };
 const quiet: Sound = { db: -60, voicing: 0.2 };
 const ha: Sound = { db: -42, voicing: 0.25 };
 
@@ -39,6 +40,16 @@ describe('voicing', () => {
   it('separates breath noise from vowels at every pitch', () => {
     for (let seed = 1; seed <= 25; seed++) expect(voicing(breath(seed * 7919), RATE)).toBeLessThan(0.5);
     for (const f0 of [90, 120, 180, 240, 320]) expect(voicing(vowel(f0), RATE)).toBeGreaterThan(0.75);
+  });
+  it('does not mistake the rumble of air on the mic for a voice', () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const rnd = seeded(seed * 104729);
+      let a = 0;
+      let b = 0;
+      const rumble = Float32Array.from({ length: N }, () => (b += 0.03 * ((a += 0.03 * (rnd() - 0.5 - a)) - b)));
+      const mean = rumble.reduce((s, v) => s + v, 0) / N;
+      expect(voicing(rumble.map((v) => v - mean), RATE)).toBeLessThan(0.55);
+    }
   });
   it('measures level in dB', () => {
     expect(levelDb(new Float32Array(N).fill(0.1))).toBeCloseTo(-20, 1);
@@ -61,6 +72,34 @@ describe('BreathDetector', () => {
   });
   it('ignores clicks shorter than the hold time', () => {
     expect(run(ready(), openMouth, ha, 0.05)).toBe(0);
+  });
+  it('hears a soft breath', () => {
+    expect(run(ready(), openMouth, { db: -52, voicing: 0.3 }, 0.5)).toBeGreaterThan(0.4);
+  });
+  it('hears blowing through pursed lips', () => {
+    expect(run(ready(), pursed, ha, 0.5)).toBeGreaterThan(0.5);
+    expect(run(ready(), pursed, quiet, 2)).toBe(0);
+  });
+  it('accepts a mouth held wide, voiced or unheard, but not a brief one', () => {
+    const wide = { ...openMouth, open: 0.6 };
+    expect(run(ready(), wide, { db: -30, voicing: 0.9 }, 1)).toBeGreaterThan(0.5);
+    expect(run(ready(), wide, quiet, 1)).toBeGreaterThan(0.5);
+    expect(run(ready(), wide, quiet, 0.25)).toBe(0);
+  });
+  it('ignores the unvoiced consonants inside speech', () => {
+    const d = ready();
+    let peak = 0;
+    for (let i = 0; i < 10; i++) {
+      peak = Math.max(peak, run(d, openMouth, { db: -35, voicing: 0.9 }, 0.15), run(d, openMouth, ha, 0.08));
+    }
+    expect(peak).toBe(0);
+  });
+  it('carries one breath through frames that look voiced or quiet', () => {
+    const d = ready();
+    run(d, openMouth, ha, 0.5);
+    run(d, openMouth, { db: -42, voicing: 0.7 }, 0.03);
+    run(d, openMouth, quiet, 0.05);
+    expect(d.intensity).toBeGreaterThan(0.5);
   });
   it('stops after the breath ends', () => {
     const d = ready();

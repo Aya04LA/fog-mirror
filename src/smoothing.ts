@@ -1,4 +1,4 @@
-import type { Point, Segment } from './geometry';
+import { dist, type Point, type Segment } from './geometry';
 
 /**
  * One Euro filter (Casiez et al. 2012): smooths hard when the hand is still, so
@@ -19,6 +19,40 @@ export class OneEuro {
   }
 
   reset() { this.value = null; this.slope = 0; }
+}
+
+/**
+ * One Euro for a pen: both axes share one cutoff, set by the pen's speed. Filtering x
+ * and y separately delays whichever moves slower, which bends diagonals and curves.
+ */
+export class PenFilter {
+  private at: Point | null = null;
+  private raw: Point = { x: 0, y: 0 };
+  private velocity: Point = { x: 0, y: 0 };
+
+  constructor(private minCutoff = 1.6, private beta = 9, private slopeCutoff = 3) {}
+
+  next(raw: Point, dt: number): Point {
+    if (!this.at || dt <= 0) {
+      this.raw = raw;
+      return (this.at ??= raw);
+    }
+    const alpha = (cutoff: number) => 1 / (1 + 1 / (2 * Math.PI * cutoff * dt));
+    const v = alpha(this.slopeCutoff);
+    this.velocity = {
+      x: this.velocity.x + v * ((raw.x - this.raw.x) / dt - this.velocity.x),
+      y: this.velocity.y + v * ((raw.y - this.raw.y) / dt - this.velocity.y),
+    };
+    this.raw = raw;
+    const a = alpha(this.minCutoff + this.beta * Math.hypot(this.velocity.x, this.velocity.y));
+    this.at = { x: this.at.x + a * (raw.x - this.at.x), y: this.at.y + a * (raw.y - this.at.y) };
+    return this.at;
+  }
+
+  /** True if the hand could not have moved there: the tracker lost it and found it elsewhere. */
+  jumped(raw: Point, limit = 0.3) { return this.at !== null && dist(raw, this.at) > limit; }
+
+  reset() { this.at = null; this.velocity = { x: 0, y: 0 }; }
 }
 
 /**

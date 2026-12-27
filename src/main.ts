@@ -10,7 +10,7 @@ import { isOpenPalm, PalmDetector, palmPoint, palmRadius } from './palm';
 import { PinchDetector, pinchPoint, pinchRatio } from './pinch';
 import { handwriting, paintRoom } from './scene';
 import { Ear, Eye, openStream } from './sensors';
-import { OneEuro, Stroke } from './smoothing';
+import { OneEuro, PenFilter, Stroke } from './smoothing';
 import { ART, paintArt, Stickers, type Grip } from './stickers';
 
 const BRUSH = 0.02;
@@ -261,15 +261,17 @@ const palmY = new OneEuro();
 let handTrace = record();
 let handGrip: Grip | null = null;
 let handWasDown = false;
+let pinchGap: number | null = null;
 let hasWiped = false;
 let drawnAt = 0;
-const smoothX = new OneEuro();
-const smoothY = new OneEuro();
+const penFilter = new PenFilter();
+let handSeen = false;
 let hasDrawn = false;
 let hasBreathed = false;
 
 function followHand(hand: Point[] | null, aspect: number, now: number, dt: number) {
-  const down = pinch.update(hand && pinchRatio(hand, aspect), now);
+  pinchGap = hand && pinchRatio(hand, aspect);
+  const down = pinch.update(pinchGap, now);
   if (down) palm.block(now);
   const center = hand && !draft && isOpenPalm(hand, aspect)
     ? videoToGlass(palmPoint(hand), aspect, glass.aspect) : null;
@@ -277,11 +279,16 @@ function followHand(hand: Point[] | null, aspect: number, now: number, dt: numbe
   const wiping = palm.update(center, now);
   if (hand) {
     const raw = videoToGlass(pinchPoint(hand), aspect, glass.aspect);
-    const p = { x: smoothX.next(raw.x, dt), y: smoothY.next(raw.y, dt) };
+    if (penFilter.jumped(raw)) {
+      // Don't draw a line across the glass to wherever the hand turned up.
+      penFilter.reset();
+      wipe(handPen.end());
+    }
+    const p = penFilter.next(raw, dt);
     if (down) {
       if (!handWasDown) handGrip = grabSticker(p, 1.25);
       if (handGrip) handGrip.move(p, now);
-      else {
+      else if (!pinch.lifting) {
         if (!handPen.active) handTrace = record();
         if (handTrace(p)) wipe(handPen.add(p));
         noteDrawing();
@@ -308,7 +315,8 @@ function followHand(hand: Point[] | null, aspect: number, now: number, dt: numbe
   if (!down && handPen.active) wipe(handPen.end());
   if (!down && handGrip) { handGrip.release(now, !reducedMotion.matches); handGrip = null; }
   handWasDown = down;
-  if (!hand && !down) { smoothX.reset(); smoothY.reset(); }
+  if (!hand && !down) penFilter.reset();
+  handSeen = hand !== null;
   cursor.classList.toggle('visible', hand !== null || down);
   cursor.classList.toggle('down', down);
 }
@@ -407,7 +415,7 @@ function frame(now: number) {
     glass.setImage(video, w, h);
     if (eye) {
       const t = performance.now();
-      const sight = eye.look(video, t);
+      const sight = eye.look(video, t, pinch.pinched ? 6 : handSeen ? 3 : 2);
       looking = performance.now() - t;
       if (sight.face !== undefined) mouth = sight.face && readMouth(sight.face, w / h);
       if (sight.hand !== undefined) {
@@ -462,12 +470,12 @@ function frame(now: number) {
     debug.textContent = [
       `frame    ${(dt * 1000).toFixed(1)} ms`,
       `vision   ${looking.toFixed(1)} ms`,
-      `mouth    ${mouth ? mouth.open.toFixed(2) : 'none'}`,
+      `mouth    ${mouth ? `${mouth.open.toFixed(2)} open, ${mouth.width.toFixed(2)} wide` : 'none'}`,
       `sound    ${sound ? `${(sound.db - breath.noiseFloor).toFixed(1)} dB over room (needs ${breath.thresholdDb.toFixed(1)})` : 'no mic'}`,
       `voicing  ${sound ? sound.voicing.toFixed(2) : '-'}`,
       `breath   ${strength.toFixed(2)}`,
       `palm     ${palm.wiping ? 'wiping' : palm.armed ? 'ready' : '-'}`,
-      `pinch    ${pinch.pinched ? 'down' : 'up'} (${pinch.closeness.toFixed(2)})`,
+      `pinch    ${pinch.pinched ? 'down' : 'up'} (gap ${pinchGap?.toFixed(2) ?? '-'})`,
     ].join('\n');
   }
 }
@@ -536,7 +544,7 @@ function updateHint() {
     else if (canWipe) text = 'Hold Shift and drag to wipe a wide patch';
   } else if (mode === 'camera') {
     if (!eye) text = 'Getting ready to see your hands…';
-    else if (!hasBreathed) text = ear ? 'Open your mouth and breathe out: “haaa”' : 'No microphone. Open your mouth wide to fog the glass';
+    else if (!hasBreathed) text = ear ? 'Open your mouth wide and breathe out: “haaa”' : 'No microphone. Open your mouth wide to fog the glass';
     else if (!hasDrawn) text = message ? '' : 'Pinch your thumb and finger to draw';
     else if (canWipe) text = 'To wipe, hold your open hand still, then move it';
   }

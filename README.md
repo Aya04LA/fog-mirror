@@ -22,7 +22,7 @@ Open the printed address and allow the camera and mic. Other commands: `npm test
 
 | Do this | To |
 |---|---|
-| Open your mouth and breathe "haaa" | Fog the glass; a longer breath spreads wider |
+| Open your mouth wide and breathe "haaa", or blow | Fog the glass; a longer breath spreads wider |
 | Pinch and move | Draw |
 | Hold an open hand still, then move it | Wipe a wide patch (or Shift + drag) |
 | Photo | Three-second countdown, then save or share |
@@ -57,10 +57,19 @@ mic ────┼─ loudness, voicing ─────────────
 | `src/sensors.ts` | Camera, mic and MediaPipe |
 | `src/main.ts` | Frame loop and interface |
 
-**Detecting a "ha".** It takes an open mouth *and* a breathy sound. Loudness is measured
+**Detecting a "ha".** There are two ways in: a breathy sound from an open or pursed mouth, or a
+mouth held wide for 0.35 s. The second catches a voiced "haaa" and laptops whose audio driver
+filters breath out; the cost is that a wide yawn fogs the glass too. Evidence builds up and
+drains over time, so one bad frame neither starts nor cuts a breath. Loudness is measured
 against a noise floor that adapts to the room. Speech is rejected by autocorrelation: vocal
 folds repeat at a pitch, breath is turbulence and doesn't. The mic is opened with noise
 suppression off, because browsers classify breath as noise and remove it.
+
+**Keeping the pen steady.** The pen lifts only when the fingers stay apart for 60 ms or open
+wide, and ink is held while that is undecided. While you write, the hand gets five frames in six.
+In a simulation (200 strokes at 25 fps with invented noise, glitches and dropouts), breaks per
+stroke fell from 0.94 to 0.00 for a tight pinch and from 1.10 to 0.01 for a loose one. The noise is
+a guess, not a recording of real hands.
 
 **Fog.** The GPU keeps a density map. Each frame evaporates a little, adds breath and wipes
 strokes. It uses half floats: evaporation is less than 1/255 per frame, which an 8-bit
@@ -88,7 +97,7 @@ decoder bounds every length and rejects anything malformed.
   stalls the frame. A coarse CPU grid follows the same rules without the fine grain, so the
   two can differ slightly at patch edges.
 - **Vision on the main thread.** Face and hand models take turns, one per camera frame, so
-  the pen updates on two frames in three and curve smoothing fills the gap. A worker would
+  the pen misses one frame in six while writing and curve smoothing fills the gap. A worker would
   free the main thread, at the cost of more moving parts.
 - **Models from Google's CDN.** The two model files download from
   `storage.googleapis.com` on first use, which keeps them out of the repo. The WASM runtime

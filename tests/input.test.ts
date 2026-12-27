@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { videoToGlass } from '../src/geometry';
 import { LOST_GRACE_MS, PinchDetector, pinchRatio } from '../src/pinch';
-import { OneEuro, Stroke } from '../src/smoothing';
+import { OneEuro, PenFilter, Stroke } from '../src/smoothing';
 
 describe('videoToGlass', () => {
   it('mirrors horizontally', () => {
@@ -37,10 +37,20 @@ describe('pinch', () => {
   });
   it('has hysteresis, so a wobble does not break the line', () => {
     const p = new PinchDetector();
-    expect(p.update(0.3, 0)).toBe(false);
-    expect(p.update(0.2, 10)).toBe(true);
-    expect(p.update(0.3, 20)).toBe(true);
-    expect(p.update(0.4, 30)).toBe(false);
+    expect(p.update(0.36, 0)).toBe(false);
+    expect(p.update(0.25, 40)).toBe(true);
+    expect(p.update(0.36, 80)).toBe(true);
+    expect(p.update(0.7, 120)).toBe(false);
+  });
+  it('holds the ink, not the pen, for one bad frame', () => {
+    const p = new PinchDetector();
+    p.update(0.2, 0);
+    expect(p.update(0.5, 40)).toBe(true);
+    expect(p.lifting).toBe(true);
+    expect(p.update(0.2, 80)).toBe(true);
+    expect(p.lifting).toBe(false);
+    p.update(0.5, 120);
+    expect(p.update(0.5, 190)).toBe(false);
   });
   it('survives a short dropout but not a long one', () => {
     const p = new PinchDetector();
@@ -59,6 +69,19 @@ describe('smoothing', () => {
     const fast = new OneEuro();
     for (let i = 0; i <= 30; i++) out = fast.next(i / 30, 1 / 30);
     expect(1 - out).toBeLessThan(0.04);
+  });
+  it('PenFilter damps jitter, keeps diagonals straight and spots jumps', () => {
+    const still = new PenFilter();
+    let p = { x: 0, y: 0 };
+    for (let i = 0; i < 60; i++) p = still.next({ x: 0.5 + (i % 2 ? 0.004 : -0.004), y: 0.5 }, 1 / 25);
+    expect(Math.abs(p.x - 0.5)).toBeLessThan(0.002);
+    const line = new PenFilter();
+    for (let i = 0; i <= 20; i++) {
+      p = line.next({ x: i / 40, y: i / 160 }, 1 / 25);
+      expect(p.y).toBeCloseTo(p.x / 4);
+    }
+    expect(line.jumped({ x: 0.55, y: 0.15 })).toBe(false);
+    expect(line.jumped({ x: 1.2, y: 0.8 })).toBe(true);
   });
   it('Stroke is continuous and ends exactly at the last sample', () => {
     const s = new Stroke(0.02);

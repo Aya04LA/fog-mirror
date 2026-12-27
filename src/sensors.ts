@@ -26,8 +26,8 @@ export class Ear {
   constructor(stream: MediaStream) {
     this.analyser.fftSize = 2048;
     this.samples = new Float32Array(this.analyser.fftSize);
-    // Drop mains hum and desk rumble before measuring anything.
-    const highpass = new BiquadFilterNode(this.context, { type: 'highpass', frequency: 180 });
+    // Fans, hum and desk rumble are mostly below this; breath is mostly above it.
+    const highpass = new BiquadFilterNode(this.context, { type: 'highpass', frequency: 400 });
     this.context.createMediaStreamSource(stream).connect(highpass).connect(this.analyser);
     void this.context.resume();
   }
@@ -44,7 +44,7 @@ export class Ear {
 export interface Sight { hand?: Point[] | null; face?: Point[] | null }
 
 export class Eye {
-  private frame = 0;
+  private sinceFace = Infinity;
 
   private constructor(private hands: HandLandmarker, private faces: FaceLandmarker) {}
 
@@ -57,6 +57,9 @@ export class Eye {
         baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 1,
+        // Writing blurs the hand; following it loosely beats losing it mid-letter.
+        minHandPresenceConfidence: 0.35,
+        minTrackingConfidence: 0.35,
       }),
       FaceLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
@@ -68,11 +71,12 @@ export class Eye {
   }
 
   /**
-   * Runs one model per video frame, so no frame pays for both. The pen needs the
-   * detail, so the hand gets two frames in three; stroke smoothing hides the gap.
+   * Runs one model per video frame, so no frame pays for both. They share the frames
+   * by need: `faceEvery` is 2 to split them evenly, higher to favour the hand.
    */
-  look(image: HTMLVideoElement | HTMLCanvasElement, now: number): Sight {
-    if (this.frame++ % 3 === 0) {
+  look(image: HTMLVideoElement | HTMLCanvasElement, now: number, faceEvery: number): Sight {
+    if (++this.sinceFace >= faceEvery) {
+      this.sinceFace = 0;
       return { face: this.faces.detectForVideo(image, now).faceLandmarks[0] ?? null };
     }
     return { hand: this.hands.detectForVideo(image, now).landmarks[0] ?? null };
