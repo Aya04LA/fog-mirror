@@ -6,10 +6,10 @@ import { videoToGlass, type Point, type Segment } from './geometry';
 import { Glass } from './glass';
 import { decode, encode, isEmpty, MAX_POINTS, paintMask, type Message } from './message';
 import { MoodBlend, type MoodName } from './moods';
-import { FistDetector, isFist, isOpenPalm, PalmDetector, palmPoint, palmRadius } from './palm';
+import { FistDetector, isFist, isOpenPalm, PalmDetector, palmPoint, palmRadius, straightness } from './palm';
 import { PinchDetector, pinchPoint, pinchRatio } from './pinch';
 import { handwriting, paintRoom } from './scene';
-import { Ear, Eye, openStream } from './sensors';
+import { Ear, Eye, openStream, type Hand } from './sensors';
 import { OneEuro, PenFilter, Stroke } from './smoothing';
 import { ART, paintArt, Stickers, type Grip } from './stickers';
 
@@ -270,9 +270,13 @@ let handSeen = false;
 let hasDrawn = false;
 let hasBreathed = false;
 
-function followHand(hand: Point[] | null, aspect: number, now: number, dt: number) {
+let fingers: number[] | null = null;
+
+function followHand(seen: Hand | null, aspect: number, now: number, dt: number) {
+  const hand = seen && seen.points;
+  fingers = debug && seen && straightness(seen.world);
   pinchGap = hand && pinchRatio(hand, aspect);
-  const closed = hand !== null && !draft && isFist(hand, aspect);
+  const closed = seen && !draft && isFist(seen.world, fist.wiping);
   const wasScrubbing = fist.wiping;
   const scrubbing = fist.update(closed, now);
   // A fist also brings thumb and index together, so it must not start a line.
@@ -481,6 +485,7 @@ function frame(now: number) {
       `breath   ${strength.toFixed(2)}`,
       `palm     ${fist.wiping ? 'closed hand wiping' : palm.wiping ? 'wiping' : palm.armed ? 'ready' : '-'}`,
       `pinch    ${pinch.pinched ? 'down' : 'up'} (gap ${pinchGap?.toFixed(2) ?? '-'})`,
+      `fingers  ${fingers?.map((f) => f.toFixed(1)).join(' ') ?? '-'}`,
     ].join('\n');
   }
 }

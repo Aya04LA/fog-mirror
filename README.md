@@ -79,7 +79,8 @@ texture rounds to zero, so the fog would never clear.
 **Telling gestures apart.** A hand opens every time it stops pinching, so a naive palm wipe
 erases the drawing you just finished. Wiping needs an open hand that rests for 0.3 s, then
 moves, and it is blocked for 0.9 s after a pinch. A
-closed hand wipes after 0.15 s without resting, and overrides the pinch it resembles. A pinch on a sticker moves it only if the
+closed hand wipes after 0.1 s without resting, and overrides the pinch it resembles. Folded
+fingers are measured in 3D, so a fist pointing at the camera counts too. A pinch on a sticker moves it only if the
 sticker is visible; if fog covers it, the pinch draws and uncovers it.
 
 **Moods.** Each mood is a few numbers that ease into one another. Frost creeps in from the

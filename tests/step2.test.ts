@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../src/geometry';
 import { decode, encode, MAX_POINTS, MAX_TEXT, thin, wrap } from '../src/message';
-import { AFTER_PINCH_MS, FIST_GRACE_MS, FIST_HOLD_MS, FistDetector, isFist, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius } from '../src/palm';
+import { AFTER_PINCH_MS, FIST_GAP_MS, FIST_LOST_MS, FistDetector, isFist, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius } from '../src/palm';
 
 /** Upright hand; curl 0 = straight fingers, 1 = tips folded back to the palm. */
 function hand(curl: number, thumbOnIndex = false): Point[] {
@@ -17,33 +17,47 @@ function hand(curl: number, thumbOnIndex = false): Point[] {
   return p;
 }
 
+// 3D joints MediaPipe reported for its own sample photos fist.jpg and pointing_up.jpg.
+const joints = (p: number[][]) => p.map(([x, y, z]) => ({ x, y, z }));
+const FIST = joints([[-0.007,0.082,-0.001],[0.028,0.061,-0.014],[0.048,0.035,-0.02],[0.049,0.006,-0.03],[0.018,-0.003,-0.034],[0.028,-0.003,0.002],[0.035,-0.018,-0.022],[0.035,-0.005,-0.028],[0.029,0.013,-0.01],[0.001,-0.005,0.006],[0.011,-0.018,-0.028],[0.014,0.01,-0.037],[0.01,0.013,-0.003],[-0.02,0,-0.001],[-0.01,-0.008,-0.03],[-0.003,0.015,-0.037],[-0.005,0.023,-0.013],[-0.039,0.013,-0.01],[-0.029,0.003,-0.025],[-0.017,0.016,-0.035],[-0.023,0.024,-0.026]]);
+const POINTING = joints([[0.016,0.084,0.034],[0.041,0.057,0.017],[0.049,0.033,-0.002],[0.039,0.011,-0.025],[0.007,0.007,-0.032],[0.025,-0.013,0],[0.023,-0.043,-0.007],[0.027,-0.063,-0.013],[0.019,-0.083,-0.03],[0.001,-0.005,0.005],[0.006,-0.019,-0.035],[0.016,0.011,-0.042],[0.011,0.018,-0.015],[-0.019,0.005,-0.001],[-0.011,0.004,-0.035],[0.003,0.029,-0.032],[0,0.037,-0.006],[-0.034,0.029,-0.004],[-0.026,0.018,-0.024],[-0.01,0.031,-0.033],[-0.018,0.039,-0.014]]);
+
 describe('palm', () => {
   it('accepts an open hand; rejects a fist and a pinch', () => {
     expect(isOpenPalm(hand(0), 1)).toBe(true);
     expect(isOpenPalm(hand(1), 1)).toBe(false);
     expect(isOpenPalm(hand(0, true), 1)).toBe(false);
   });
-  it('tells a fist from an open hand and from a pinch with curled fingers', () => {
-    expect(isFist(hand(1), 1)).toBe(true);
-    expect(isFist(hand(0), 1)).toBe(false);
-    const pinching = hand(1);
-    pinching[8] = { x: 0.4, y: 0.5 };
-    pinching[4] = { x: 0.39, y: 0.5 };
-    expect(isFist(pinching, 1)).toBe(false);
+  it('tells a real fist from a hand with the index out', () => {
+    expect(isFist(FIST)).toBe(true);
+    // The other three fingers are folded, as in many pinches.
+    expect(isFist(POINTING)).toBe(false);
+    expect(isFist(POINTING, true)).toBe(false);
   });
-  it('wipes with a held fist, through a dropout, until it opens', () => {
+  it('still sees a fist when one finger is misread', () => {
+    const misread = FIST.map((p, i) => (i === 20 ? { ...POINTING[8], x: FIST[17].x } : p));
+    expect(isFist(misread)).toBe(true);
+  });
+  it('wipes with a held fist, through dropouts, until it opens', () => {
     const d = new FistDetector();
     expect(d.update(true, 0)).toBe(false);
-    expect(d.update(true, FIST_HOLD_MS)).toBe(true);
-    expect(d.update(false, FIST_HOLD_MS + 50)).toBe(true);
-    expect(d.update(true, FIST_HOLD_MS + 90)).toBe(true);
-    expect(d.update(false, FIST_HOLD_MS + 91 + FIST_GRACE_MS)).toBe(false);
+    expect(d.update(true, 100)).toBe(true);
+    expect(d.update(false, 150)).toBe(true);
+    expect(d.update(true, 200)).toBe(true);
+    expect(d.update(null, 200 + FIST_LOST_MS)).toBe(true);
+    expect(d.update(true, 600)).toBe(true);
+    expect(d.update(false, 601 + FIST_GAP_MS)).toBe(false);
   });
-  it('ignores a fist seen for a single frame', () => {
+  it('starts despite a bad frame, but not from a single good one', () => {
     const d = new FistDetector();
     d.update(true, 0);
-    d.update(false, 40);
-    expect(d.update(true, FIST_HOLD_MS + 10)).toBe(false);
+    d.update(false, 50);
+    expect(d.update(true, 100)).toBe(true);
+    const e = new FistDetector();
+    e.update(true, 0);
+    e.update(false, 50);
+    e.update(false, 150);
+    expect(e.update(true, 200)).toBe(false);
   });
   const here = { x: 0.5, y: 0.5 };
   const moved = { x: 0.6, y: 0.5 };

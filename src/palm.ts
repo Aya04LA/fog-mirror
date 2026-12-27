@@ -49,17 +49,34 @@ export class PalmDetector {
   }
 }
 
-export const FIST_HOLD_MS = 150;
-export const FIST_GRACE_MS = 200;
+export const FIST_HOLD_MS = 100;
+/** A blurred frame or two must not restart the wait, or end a wipe. */
+export const FIST_GAP_MS = 130;
+/** The tracker drops a moving fist more often than an open hand, so wait longer for it. */
+export const FIST_LOST_MS = 350;
+
+export interface Point3 extends Point { z: number }
 
 /**
- * All four fingertips folded back toward the wrist. The index matters most: a pinch
- * often curls the other three, but keeps the index tip out to meet the thumb.
+ * How straight each finger is, index to little: knuckle-to-tip distance over the length
+ * of the bones between. About 0.9 to 1 straight, 0.2 to 0.6 folded. It is measured in 3D,
+ * so a fist pointing at the camera reads the same as one seen from the front.
  */
-export function isFist(hand: readonly Point[], videoAspect: number): boolean {
-  const at = (i: number): Point => ({ x: hand[i].x * videoAspect, y: hand[i].y });
-  const wrist = at(0);
-  return FINGERS.every(([tip, joint]) => dist(at(tip), wrist) < 0.9 * dist(at(joint), wrist));
+export function straightness(world: readonly Point3[]): number[] {
+  const d = (a: number, b: number) =>
+    Math.hypot(world[a].x - world[b].x, world[a].y - world[b].y, world[a].z - world[b].z);
+  return [5, 9, 13, 17].map((k) => d(k, k + 3) / (d(k, k + 1) + d(k + 1, k + 2) + d(k + 2, k + 3)));
+}
+
+/**
+ * Folded fingers, judged together so one misread finger doesn't matter. The index has
+ * its own limit: a pinch often curls the other three, but keeps the index out to meet
+ * the thumb. Once wiping, looser limits keep a wobbly reading from interrupting.
+ */
+export function isFist(world: readonly Point3[], wiping = false): boolean {
+  const s = straightness(world);
+  const mean = (s[0] + s[1] + s[2] + s[3]) / 4;
+  return s[0] < (wiping ? 0.8 : 0.65) && mean < (wiping ? 0.75 : 0.62);
 }
 
 /**
@@ -69,14 +86,15 @@ export function isFist(hand: readonly Point[], videoAspect: number): boolean {
 export class FistDetector {
   wiping = false;
   private since: number | null = null;
-  private lastSeen = -Infinity;
+  private lastFist = -Infinity;
 
-  update(fist: boolean, now: number): boolean {
+  /** `fist` is null when no hand was found at all. */
+  update(fist: boolean | null, now: number): boolean {
     if (fist) {
       this.since ??= now;
-      this.lastSeen = now;
+      this.lastFist = now;
       this.wiping ||= now - this.since >= FIST_HOLD_MS;
-    } else if (!this.wiping || now - this.lastSeen > FIST_GRACE_MS) {
+    } else if (now - this.lastFist > (fist === null && this.wiping ? FIST_LOST_MS : FIST_GAP_MS)) {
       this.since = null;
       this.wiping = false;
     }
