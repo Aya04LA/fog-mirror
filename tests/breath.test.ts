@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BreathDetector, levelDb, voicing, type Sound } from '../src/breath';
+import { BreathDetector, levelDb, readMouth, voicing, type Sound } from '../src/breath';
 
 const RATE = 48000;
 const N = 2048;
@@ -122,4 +122,55 @@ describe('BreathDetector', () => {
     expect(run(new BreathDetector(), openMouth, null, 1)).toBe(0);
     expect(run(new BreathDetector(), { ...openMouth, open: 0.6 }, null, 1)).toBeGreaterThan(0.5);
   });
+});
+
+describe('a microphone that misbehaves', () => {
+  const room: Sound = { db: -55, voicing: 0.2 };
+  it('being muted and unmuted does not turn the room into breath', () => {
+    const d = new BreathDetector();
+    run(d, shut, room, 2);
+    run(d, shut, { db: -100, voicing: 0 }, 2);
+    expect(run(d, openMouth, room, 20)).toBe(0);
+  });
+  it('one broken reading changes nothing', () => {
+    const d = new BreathDetector();
+    run(d, shut, room, 2);
+    d.update(shut, { db: NaN, voicing: NaN }, DT);
+    expect(run(d, openMouth, { db: -35, voicing: 0.2 }, 1)).toBeGreaterThan(0.4);
+  });
+  it('one loud frame is not a breath, however slow the computer', () => {
+    const d = new BreathDetector();
+    run(d, shut, room, 2);
+    expect(d.update(openMouth, { db: -30, voicing: 0.1 }, 0.1)).toBe(0);
+  });
+});
+
+it('sensitivity decides how loud a breath has to be', () => {
+  const soft: Sound = { db: -53, voicing: 0.2 };
+  const heard = (sensitivity: number) => {
+    const d = new BreathDetector();
+    d.sensitivity = sensitivity;
+    run(d, shut, quiet, 1);
+    return run(d, openMouth, soft, 0.6) > 0;
+  };
+  expect([heard(0), heard(1)]).toEqual([false, true]);
+});
+
+it('blowing has to be louder than breathing', () => {
+  const heard = (mouth: typeof openMouth, db: number) => {
+    const d = new BreathDetector();
+    run(d, shut, quiet, 1);
+    return run(d, mouth, { db, voicing: 0.2 }, 0.4) > 0;
+  };
+  expect([heard(openMouth, -52), heard(pursed, -52), heard(pursed, -48)]).toEqual([true, false, true]);
+});
+
+it('reads the mouth from the face, whatever shape the picture has', () => {
+  const face = Array.from({ length: 478 }, () => ({ x: 0, y: 0 }));
+  Object.assign(face, { 13: { x: 0.5, y: 0.5 }, 14: { x: 0.5, y: 0.6 }, 78: { x: 0.45, y: 0.55 }, 308: { x: 0.55, y: 0.55 },
+    61: { x: 0.44, y: 0.55 }, 291: { x: 0.56, y: 0.55 }, 33: { x: 0.4, y: 0.3 }, 263: { x: 0.6, y: 0.3 } });
+  const m = readMouth(face, 2);
+  expect(m.center.y).toBeCloseTo(0.55);
+  expect(m.open).toBeCloseTo(0.5);
+  expect(m.width).toBeCloseTo(0.6);
 });

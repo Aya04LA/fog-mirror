@@ -74,6 +74,9 @@ export class Drips {
     return trails;
   }
 
+  /** The glass got wider or narrower around its middle. */
+  shift(by: number) { for (const d of this.list) d.x += by; }
+
   clear() { this.list = []; this.gathered = 0; }
 }
 

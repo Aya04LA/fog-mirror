@@ -24,6 +24,14 @@ float noise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x),
              mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// Turning each layer hides the square grid underneath, which shows where fog is thin.
+float wisps(vec2 p) {
+  mat2 turn = mat2(0.80, 0.60, -0.60, 0.80);
+  float sum = 0.0, part = 0.5;
+  p = turn * p * 9.0;
+  for (int i = 0; i < 4; i++) { sum += part * noise(p); p = turn * p * 2.13 + 5.2; part *= 0.5; }
+  return sum / 0.9375;
 }`;
 
 /** Advances fog density: evaporate, add breath, then wipe. */
@@ -54,7 +62,7 @@ void main() {
   if (breath.w > 0.0) {
     vec2 d = (p - breath.xy) / breath.z;
     // Uneven condensation gives the patch a ragged, organic edge.
-    float grain = 0.65 + 0.7 * (0.65 * noise(p * 14.0) + 0.35 * noise(p * 47.0));
+    float grain = 0.65 + 0.7 * wisps(p);
     fog = min(${MAX_DENSITY.toFixed(2)}, fog + breath.w * grain * exp(-dot(d, d)) * (1.0 - grease));
   }
   float keep = 1.0 - grease * reveal;

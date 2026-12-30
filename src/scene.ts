@@ -62,11 +62,11 @@ const HA: [number, number][][] = [
   [[1.1, 0.45], [1.09, 0.7], [1.12, 0.9], [1.22, 1]],
 ];
 
-/** "ha", finger-written, centred on the upper part of the glass. */
-export function handwriting(aspect: number): Point[][] {
+/** "ha", finger-written, on the upper part of the glass. */
+export function handwriting(aspect: number, middle = aspect / 2): Point[][] {
   const size = Math.min(0.32, (aspect * 0.6) / 1.22);
   return HA.map((stroke) => stroke.map(([x, y]) => ({
-    x: aspect / 2 + (x - 0.61) * size,
+    x: middle + (x - 0.61) * size,
     y: 0.13 + y * size,
   })));
 }

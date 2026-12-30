@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Drips, MAX_DRIPS } from '../src/drips';
 import { FogGrid } from '../src/fog-model';
-import { MoodBlend } from '../src/moods';
+import { MoodBlend, MOODS } from '../src/moods';
 import { MAX_STICKERS, Stickers } from '../src/stickers';
 
 const DT = 1 / 60;
@@ -66,7 +66,33 @@ describe('Stickers', () => {
   });
 });
 
+describe('stickers on a changing glass', () => {
+  it('keep their distance from the middle, and stay reachable', () => {
+    const s = new Stickers(() => 0.5);
+    s.add(0, { x: 1, y: 0.5 });
+    s.add(1, { x: 0.1, y: 0.5 });
+    s.fit(2, 1);
+    expect(s.list[0].x).toBeCloseTo(0.5);
+    expect(s.list[1].x).toBeGreaterThan(0.03);
+    s.fit(1, 2);
+    expect(s.list[0].x).toBeCloseTo(1);
+  });
+  it('can be moved and removed without a pointer', () => {
+    const s = new Stickers(() => 0.5);
+    s.nudge(1, 0, 1.5);
+    s.add(0, { x: 0.5, y: 0.5 });
+    s.nudge(0.1, -9, 1.5);
+    expect([s.list[0].x, s.list[0].y]).toEqual([0.6, 0]);
+    s.removeTop();
+    expect(s.list).toHaveLength(0);
+  });
+});
+
 describe('moods', () => {
+  it('frost lasts longer and never drips', () => {
+    expect(MOODS.frost.evaporation).toBeLessThan(MOODS.bathroom.evaporation);
+    expect([MOODS.bathroom.drips, MOODS.frost.drips, MOODS.night.drips]).toEqual([true, false, true]);
+  });
   it('ease in and land exactly, so unused effects switch off', () => {
     const m = new MoodBlend();
     m.name = 'night';

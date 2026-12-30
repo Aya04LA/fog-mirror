@@ -1,6 +1,6 @@
 import type { Drip } from './drips';
-import type { Breath } from './fog-model';
-import type { Segment } from './geometry';
+import { Steps, type Breath } from './fog-model';
+import { FOG_HEIGHT, fogWidth, type Segment } from './geometry';
 import { paintAtlas, STICKER_SIZE, type Sticker } from './stickers';
 import { BLUR, COMPOSITE, CRYSTALS, MAX_SEGMENTS, SIMULATE, VERTEX } from './shaders';
 
@@ -8,7 +8,8 @@ interface Target { texture: WebGLTexture; buffer: WebGLFramebuffer; width: numbe
 export interface Look { frost: number; night: number; time: number; creep: number; stickers: readonly Sticker[] }
 interface Program { handle: WebGLProgram; at: (name: string) => WebGLUniformLocation | null }
 
-const FOG_HEIGHT = 720;
+/** Passes over the fog per frame at most, for pens that send many points. */
+const MAX_PASSES = 8;
 const BLUR_HEIGHT = 200;
 
 /** WebGL2 renderer: owns the detailed fog map and draws the mirror. */
@@ -29,6 +30,8 @@ export class Glass {
   reveal = false;
   private videoAspect = 16 / 9;
   private queue: Segment[] = [];
+  private evaporated = new Steps();
+  private crept = new Steps();
   private coords = new Float32Array(MAX_SEGMENTS * 4);
   private radii = new Float32Array(MAX_SEGMENTS);
 
@@ -69,15 +72,23 @@ export class Glass {
     this.canvas.width = Math.max(1, Math.round(cssWidth * scale));
     this.canvas.height = Math.max(1, Math.round(cssHeight * scale));
     this.aspect = this.canvas.width / this.canvas.height;
-    const width = Math.max(1, Math.round(FOG_HEIGHT * this.aspect));
+    const width = fogWidth(this.aspect);
     if (this.fog?.[0].width === width) return;
     const next: [Target, Target] = [this.target(width, FOG_HEIGHT, true), this.target(width, FOG_HEIGHT, true)];
     if (this.fog) {
-      // Carry existing drawings across the resize.
+      // Carry drawings across the resize, unstretched: the middle stays in the middle, and
+      // the outermost column continues into any new space.
       const old = this.fog[0];
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, old.buffer);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, next[0].buffer);
-      gl.blitFramebuffer(0, 0, old.width, old.height, 0, 0, width, FOG_HEIGHT, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      const shift = Math.round((width - old.width) / 2);
+      const copy = (from: number, fromEnd: number, to: number, toEnd: number) =>
+        gl.blitFramebuffer(from, 0, fromEnd, FOG_HEIGHT, to, 0, toEnd, FOG_HEIGHT, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      if (shift > 0) {
+        copy(0, 1, 0, shift);
+        copy(old.width - 1, old.width, shift + old.width, width);
+        copy(0, old.width, shift, shift + old.width);
+      } else copy(-shift, width - shift, 0, width);
       this.fog.forEach((t) => this.dispose(t));
     }
     this.fog = next;
@@ -135,25 +146,8 @@ export class Glass {
   render(evaporation: number, breath: Breath | null, drips: readonly Drip[], look: Look) {
     if (!this.fog || !this.blurs || !this.crystals) return;
     const gl = this.gl;
-    const batch = this.queue.splice(0, MAX_SEGMENTS);
-    batch.forEach((s, i) => {
-      this.coords.set([s.x0, s.y0, s.x1, s.y1], i * 4);
-      this.radii[i] = s.r;
-    });
-    const sim = this.simulate;
-    gl.useProgram(sim.handle);
-    gl.uniform1i(sim.at('prev'), 0);
-    gl.uniform1i(sim.at('secret'), 1);
-    gl.uniform1f(sim.at('reveal'), this.reveal ? 1 : 0);
-    gl.uniform1f(sim.at('aspect'), this.aspect);
-    gl.uniform1f(sim.at('evaporation'), evaporation);
-    gl.uniform1f(sim.at('creep'), look.creep);
-    gl.uniform4f(sim.at('breath'), breath?.x ?? 0, breath?.y ?? 0, breath?.radius ?? 1, breath?.amount ?? 0);
-    gl.uniform1i(sim.at('segmentCount'), batch.length);
-    gl.uniform4fv(sim.at('segments'), this.coords);
-    gl.uniform1fv(sim.at('radii'), this.radii);
-    this.draw(this.fog[1], [this.fog[0].texture, this.secret]);
-    this.fog.reverse();
+    this.advance(this.evaporated.take(evaporation), this.crept.take(look.creep), breath);
+    for (let pass = 1; pass < MAX_PASSES && this.queue.length; pass++) this.advance(0, 0, null);
 
     const out = this.composite;
     const visible = drips.filter((d) => d.delay <= 0);
@@ -179,6 +173,31 @@ export class Glass {
     gl.uniform1i(out.at('dropCount'), visible.length);
     if (visible.length) gl.uniform4fv(out.at('drops'), visible.flatMap((d) => [d.x, d.y, d.r * 1.25, 0]));
     this.draw(null, [this.video, this.blurs[1].texture, this.fog[0].texture, this.atlas, this.crystals.texture]);
+  }
+
+  /** One step of the fog simulation, with as many strokes as fit. */
+  private advance(evaporation: number, creep: number, breath: Breath | null) {
+    if (!this.fog) return;
+    const gl = this.gl;
+    const batch = this.queue.splice(0, MAX_SEGMENTS);
+    batch.forEach((s, i) => {
+      this.coords.set([s.x0, s.y0, s.x1, s.y1], i * 4);
+      this.radii[i] = s.r;
+    });
+    const sim = this.simulate;
+    gl.useProgram(sim.handle);
+    gl.uniform1i(sim.at('prev'), 0);
+    gl.uniform1i(sim.at('secret'), 1);
+    gl.uniform1f(sim.at('reveal'), this.reveal ? 1 : 0);
+    gl.uniform1f(sim.at('aspect'), this.aspect);
+    gl.uniform1f(sim.at('evaporation'), evaporation);
+    gl.uniform1f(sim.at('creep'), creep);
+    gl.uniform4f(sim.at('breath'), breath?.x ?? 0, breath?.y ?? 0, breath?.radius ?? 1, breath?.amount ?? 0);
+    gl.uniform1i(sim.at('segmentCount'), batch.length);
+    gl.uniform4fv(sim.at('segments'), this.coords);
+    gl.uniform1fv(sim.at('radii'), this.radii);
+    this.draw(this.fog[1], [this.fog[0].texture, this.secret]);
+    this.fog.reverse();
   }
 
   private draw(target: Target | null, textures: WebGLTexture[]) {

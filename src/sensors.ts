@@ -3,9 +3,8 @@ import { levelDb, voicing, type Sound } from './breath';
 import type { Point } from './geometry';
 import type { Point3 } from './palm';
 
-const MODELS = 'https://storage.googleapis.com/mediapipe-models';
-const HAND_MODEL = `${MODELS}/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`;
-const FACE_MODEL = `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`;
+// Served from our own address: see scripts/assets.mjs.
+const own = (path: string) => new URL(path, document.baseURI).href;
 
 /** Opens camera and mic; a refused or missing mic still leaves a working mirror. */
 export async function openStream(): Promise<MediaStream> {
@@ -29,7 +28,7 @@ export class Ear {
     this.samples = new Float32Array(this.analyser.fftSize);
     // Fans, hum and desk rumble are mostly below this; breath is mostly above it.
     const highpass = new BiquadFilterNode(this.context, { type: 'highpass', frequency: 400 });
-    this.context.createMediaStreamSource(stream).connect(highpass).connect(this.analyser);
+    try { this.context.createMediaStreamSource(stream).connect(highpass).connect(this.analyser); } catch (error) { this.close(); throw error; }
     void this.context.resume();
   }
 
@@ -55,10 +54,10 @@ export class Eye {
   static async load(): Promise<Eye> {
     // Loaded on demand so the first screen doesn't wait for it.
     const { FaceLandmarker, FilesetResolver, HandLandmarker } = await import('@mediapipe/tasks-vision');
-    const files = await FilesetResolver.forVisionTasks(new URL('wasm', document.baseURI).href);
-    const [hands, faces] = await Promise.all([
+    const files = await FilesetResolver.forVisionTasks(own('wasm'));
+    const [hands, faces] = await Promise.allSettled([
       HandLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetPath: HAND_MODEL, delegate: 'GPU' },
+        baseOptions: { modelAssetPath: own('models/hand_landmarker.task'), delegate: 'GPU' },
         runningMode: 'VIDEO',
         numHands: 1,
         // Writing blurs the hand; following it loosely beats losing it mid-letter.
@@ -68,12 +67,16 @@ export class Eye {
         minTrackingConfidence: 0.35,
       }),
       FaceLandmarker.createFromOptions(files, {
-        baseOptions: { modelAssetPath: FACE_MODEL, delegate: 'GPU' },
+        baseOptions: { modelAssetPath: own('models/face_landmarker.task'), delegate: 'GPU' },
         runningMode: 'VIDEO',
         numFaces: 1,
       }),
     ]);
-    return new Eye(hands, faces);
+    if (hands.status === 'fulfilled' && faces.status === 'fulfilled') return new Eye(hands.value, faces.value);
+    // Each holds a graphics context, and browsers only allow a few.
+    if (hands.status === 'fulfilled') hands.value.close();
+    if (faces.status === 'fulfilled') faces.value.close();
+    throw (hands as PromiseRejectedResult).reason ?? (faces as PromiseRejectedResult).reason;
   }
 
   /**

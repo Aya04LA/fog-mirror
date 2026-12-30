@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Point } from '../src/geometry';
-import { decode, encode, MAX_POINTS, MAX_TEXT, thin, wrap } from '../src/message';
-import { AFTER_PINCH_MS, FIST_GAP_MS, FIST_LOST_MS, FistDetector, isFist, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius } from '../src/palm';
+import { AFTER_PINCH_MS, FIST_GAP_MS, FIST_LOST_MS, FistDetector, isFist, isOpenPalm, PALM_HOLD_MS, PalmDetector, palmRadius, straightness } from '../src/palm';
 
 /** Upright hand; curl 0 = straight fingers, 1 = tips folded back to the palm. */
 function hand(curl: number, thumbOnIndex = false): Point[] {
@@ -86,50 +85,25 @@ describe('palm', () => {
     const far = near.map((p) => ({ x: 0.5 + (p.x - 0.5) * 0.5, y: 0.5 + (p.y - 0.5) * 0.5 }));
     expect(palmRadius(near, 1, 1)).toBeGreaterThan(palmRadius(far, 1, 1));
   });
-});
-
-describe('message links', () => {
-  const wave = Array.from({ length: 80 }, (_, i) => ({ x: i / 50 - 0.8, y: Math.sin(i / 8) * 0.3 }));
-
-  it('round-trips text and drawings within a pixel', () => {
-    const code = encode({ text: 'à ce soir 💙', strokes: [wave, [{ x: 0.1, y: -0.2 }]], width: 1.78 });
-    expect(code).toMatch(/^[\w-]+$/);
-    const back = decode(code)!;
-    expect(back.text).toBe('à ce soir 💙');
-    expect(back.width).toBe(1.78);
-    expect(back.strokes[0]).toHaveLength(80);
-    back.strokes[0].forEach((p, i) => {
-      expect(Math.abs(p.x - wave[i].x)).toBeLessThan(0.002);
-      expect(Math.abs(p.y - wave[i].y)).toBeLessThan(0.002);
-    });
+  it('limits how wide a hand wipes', () => {
+    const scaled = (k: number) => hand(0).map((p) => ({ x: p.x * k, y: p.y * k }));
+    expect(palmRadius(scaled(5), 1, 1)).toBe(0.18);
+    expect(palmRadius(scaled(0.05), 1, 1)).toBe(0.05);
   });
-  it('caps size, and its own largest output still decodes', () => {
-    const wild = Array.from({ length: 5000 }, (_, i) => ({ x: i % 2 ? 1.5 : -1.5, y: i % 3 ? 0.5 : -0.5 }));
-    const back = decode(encode({ text: '💙'.repeat(200), strokes: [wild], width: 2 }))!;
-    expect([...back.text]).toHaveLength(MAX_TEXT);
-    expect(back.strokes.flat()).toHaveLength(MAX_POINTS);
+  it('needs the fingers spread, whatever shape the picture has', () => {
+    const together = hand(0).map((p, i) => (i > 4 ? { x: 0.5 + (p.x - 0.5) * 0.4, y: p.y } : p));
+    expect(isOpenPalm(together, 1)).toBe(false);
+    // The same hand in a wide picture, where x is squeezed.
+    const wide = hand(0).map((p) => ({ x: p.x / 2, y: p.y }));
+    expect(isOpenPalm(wide, 2)).toBe(true);
+    expect(isOpenPalm(wide, 1)).toBe(false);
   });
-  it('treats damaged or hostile links as no message', () => {
-    const good = encode({ text: 'hi', strokes: [wave], width: 1 });
-    for (const bad of ['', '!!!', 'AAAA', good.slice(0, 20), 'x'.repeat(20000), encode({ text: ' ', strokes: [], width: 1 })]) {
-      expect(decode(bad)).toBeNull();
-    }
-    let seed = 7;
-    for (let i = 0; i < 500; i++) {
-      const junk = Array.from({ length: 60 }, () => (seed = (seed * 16807) % 2147483647) % 256);
-      const m = decode(btoa(String.fromCharCode(1, ...junk)));
-      if (m) expect(m.strokes.flat().length).toBeLessThanOrEqual(MAX_POINTS);
-    }
+  it('measures straightness in depth too', () => {
+    // A finger pointing at the camera: all of its length is in z.
+    const at = Array.from({ length: 21 }, (_, i) => ({ x: 0, y: 0, z: i * 0.03 }));
+    expect(straightness(at).every((s) => Math.abs(s - 1) < 1e-9)).toBe(true);
   });
-  it('thin keeps both ends', () => {
-    const dense = Array.from({ length: 101 }, (_, i) => ({ x: i / 10000, y: 0 }));
-    const t = thin(dense);
-    expect(t.length).toBeLessThan(5);
-    expect(t.at(-1)).toEqual(dense.at(-1));
-  });
-  it('wraps words and splits ones that are too long', () => {
-    expect(wrap('meet me at the usual place')).toEqual(['meet me at', 'the usual', 'place']);
-    expect(wrap('a'.repeat(30)).map((l) => l.length)).toEqual([12, 12, 6]);
-    expect(wrap('  ')).toEqual([]);
+  it('is no fist when the tracker returns nonsense', () => {
+    for (const v of [0, NaN]) expect(isFist(Array.from({ length: 21 }, () => ({ x: v, y: v, z: v })))).toBe(false);
   });
 });

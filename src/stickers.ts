@@ -1,4 +1,4 @@
-import { dist, type Point } from './geometry';
+import { clamp, dist, type Point } from './geometry';
 
 export const MAX_STICKERS = 12;
 /** Half the width of a sticker tile, in glass units. */
@@ -87,10 +87,20 @@ export class Stickers {
 
   clear() { this.list = []; }
 
-  /** Keep everything reachable when the window narrows. */
+  /** The glass got wider or narrower around its middle: move along, but stay reachable. */
   fit(from: number, to: number) {
-    if (from > 0) for (const s of this.list) s.x *= to / from;
+    const margin = STICKER_SIZE * 0.6;
+    for (const s of this.list) s.x = clamp(s.x + (to - from) / 2, margin, Math.max(margin, to - margin));
   }
+
+  /** For the keyboard: move or remove the one on top. */
+  nudge(dx: number, dy: number, aspect: number) {
+    const s = this.list.at(-1);
+    if (!s || s.held) return;
+    s.x = clamp(s.x + dx, 0, aspect);
+    s.y = clamp(s.y + dy, 0, 1);
+  }
+  removeTop() { if (!this.list.at(-1)?.held) this.list.pop(); }
 }
 
 /** A sticker in someone's fingers: keeps the grab offset and remembers speed. */

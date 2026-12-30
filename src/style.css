@@ -56,7 +56,7 @@ button:active, .button:active { transform: scale(0.97); transition-duration: 60m
 .primary { background: #f4f8f8; color: #12343a; }
 .primary:hover { background: #fff; }
 :focus-visible { outline: 3px solid #ffd08a; outline-offset: 2px; }
-[data-mode='starting'] #welcome button { opacity: 0.55; pointer-events: none; }
+[data-mode='starting'] #start { opacity: 0.55; pointer-events: none; }
 
 #toolbar {
   bottom: max(1.25rem, env(safe-area-inset-bottom));
@@ -72,7 +72,6 @@ button:active, .button:active { transform: scale(0.97); transition-duration: 60m
 #toolbar label { line-height: 1.2; }
 #sensitivity { width: 7.5rem; min-width: 4rem; height: 2.75rem; accent-color: #f4f8f8; cursor: pointer; }
 [data-mode='demo'] :is(#toolbar label, #sensitivity) { display: none; }
-body:not([data-mode='demo']) #breathe { display: none; }
 #breathe { touch-action: none; user-select: none; -webkit-user-select: none; }
 [data-mode='demo'] #toolbar { padding-left: 0.45rem; }
 
@@ -96,6 +95,7 @@ body:not([data-mode='demo']) #breathe { display: none; }
   color: #12343a;
   background: #f4f8f8;
 }
+#message-remove { width: 100%; margin-top: 0.6rem; }
 #message-text::placeholder { color: #55706f; }
 #photo-image { display: block; width: 100%; max-height: 50dvh; object-fit: contain; border-radius: 1.1rem; }
 
@@ -175,10 +175,22 @@ fieldset input:focus-visible + span { outline: 3px solid #ffd08a; outline-offset
   #sensitivity { flex: 1; }
   #toolbar button { flex: 1 0 auto; padding-inline: 0.6rem; }
 }
+/* A phone on its side: the card stands beside the writing, and the composer is one low bar. */
+@media (max-height: 30rem) and (orientation: landscape) {
+  #welcome { left: auto; right: max(1rem, env(safe-area-inset-right)); bottom: 50%; width: min(24rem, 48vw); padding: 1.1rem; transform: translate(0, 50%); }
+  #welcome:not(.shown) { transform: translate(0, 50%) scale(0.97); }
+  .actions { margin: 0.8rem 0 0.6rem; }
+  #composer { display: flex; flex-wrap: wrap; gap: 0.5rem; bottom: max(0.5rem, env(safe-area-inset-bottom)); width: min(46rem, calc(100vw - 1rem)); padding: 0.45rem; border-radius: 1.4rem; }
+  #composer .row { flex: none; margin: 0; }
+  #message-text { flex: 1; width: auto; min-width: 8rem; min-height: 2.75rem; }
+  #message-remove { order: 1; width: auto; margin: 0; }
+  #photo-image { max-height: calc(100dvh - 7rem); }
+}
 @media (prefers-reduced-motion: reduce) {
   #flash.go { animation: none; }
   #welcome, #toolbar, #composer, #decorate, #photo-card, #hint, button, .button { transition: opacity 200ms ease, background-color 160ms ease; }
-  body :is(#welcome, #toolbar, #composer, #decorate, #photo-card, #hint) { transform: translate(-50%, 0) !important; }
+  body :is(#toolbar, #composer, #decorate, #photo-card, #hint) { transform: translate(-50%, 0) !important; }
+  #welcome:not(.shown) { transform: translate(-50%, 0); }
   button:active { transform: none; opacity: 0.8; }
 }
 @media (prefers-reduced-transparency: reduce) {

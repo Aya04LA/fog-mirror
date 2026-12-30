@@ -29,3 +29,7 @@ export function distToSegment(px: number, py: number, s: Segment): number {
   const t = len2 === 0 ? 0 : clamp(((px - s.x0) * dx + (py - s.y0) * dy) / len2, 0, 1);
   return Math.hypot(px - s.x0 - t * dx, py - s.y0 - t * dy);
 }
+
+export const FOG_HEIGHT = 720;
+/** Width of the fog map in pixels. Capped, because GPUs refuse textures that are too wide. */
+export const fogWidth = (aspect: number) => clamp(Math.round(FOG_HEIGHT * aspect), 1, 4096);

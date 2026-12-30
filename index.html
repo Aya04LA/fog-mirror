@@ -3,7 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="description" content="Your camera as a bathroom mirror. Breathe on it to fog the glass, pinch to draw." />
+    <meta name="description" content="Your camera as a bathroom mirror. Breathe on it to fog the glass, draw with your finger, and leave a hidden message." />
+    <!-- Nothing may be sent anywhere else. MediaPipe would otherwise report usage to Google. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta property="og:title" content="Fog Mirror" />
+    <meta property="og:description" content="Breathe on the glass. Someone may have left you a message." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://aya04la.github.io/fog-mirror/" />
+    <meta property="og:image" content="https://aya04la.github.io/fog-mirror/preview.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="A heart drawn with a finger on a fogged bathroom mirror, running down in drips" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
     <meta name="theme-color" content="#17383c" />
     <title>Fog Mirror</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23b9cccd'/><path d='M9 7v18M9 17q7-7 11 0v8' fill='none' stroke='%2317383c' stroke-width='4' stroke-linecap='round'/></svg>" />
@@ -15,13 +27,13 @@
 
     <main id="welcome">
       <h1>Fog Mirror</h1>
-      <p id="tagline">Breathe on the glass, then pinch to draw in the fog.</p>
+      <p id="tagline">Breathe on the glass, then draw in the fog.</p>
       <p id="error" role="alert" hidden></p>
       <div class="actions">
         <button id="start" class="primary">Use camera and mic</button>
         <button id="demo">Try without a camera</button>
       </div>
-      <p class="note">Video and sound never leave your device.</p>
+      <p class="note">You can also hide a message in the fog and send it as a link.<br />Video and sound never leave your device.</p>
     </main>
 
     <p id="hint" role="status"></p>
@@ -39,8 +51,9 @@
 
     <div id="composer" role="group" aria-label="Write a hidden message">
       <input id="message-text" type="text" maxlength="60" placeholder="Hidden message" aria-label="Hidden message" autocomplete="off" enterkeyhint="done" />
+      <button id="message-remove" hidden>Remove the message on this mirror</button>
       <div class="row">
-        <button id="message-undo">Undo stroke</button>
+        <button id="message-undo" aria-label="Undo stroke">Undo</button>
         <button id="message-cancel">Cancel</button>
         <button id="message-share" class="primary">Copy link</button>
       </div>

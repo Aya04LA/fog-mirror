@@ -1,15 +1,16 @@
+import '@fontsource/patrick-hand/400.css';
 import './style.css';
 import { BreathDetector, readMouth, type Mouth, type Sound } from './breath';
 import { Drips } from './drips';
 import { BREATH_RATE, EVAPORATION, FogGrid, type Breath } from './fog-model';
-import { videoToGlass, type Point, type Segment } from './geometry';
+import { dist, videoToGlass, type Point, type Segment } from './geometry';
 import { Glass } from './glass';
-import { decode, encode, isEmpty, MAX_POINTS, paintMask, type Message } from './message';
+import { decode, encode, FONT, isEmpty, MAX_POINTS, MAX_STROKES, paintMask, type Mask, type Message } from './message';
 import { MoodBlend, type MoodName } from './moods';
 import { FistDetector, isFist, isOpenPalm, PalmDetector, palmPoint, palmRadius, straightness } from './palm';
 import { PinchDetector, pinchPoint, pinchRatio } from './pinch';
 import { handwriting, paintRoom } from './scene';
-import { Ear, Eye, openStream, type Hand } from './sensors';
+import { Ear, Eye, openStream, type Hand, type Sight } from './sensors';
 import { OneEuro, PenFilter, Stroke } from './smoothing';
 import { ART, paintArt, Stickers, type Grip } from './stickers';
 
@@ -22,6 +23,8 @@ const video = $<HTMLVideoElement>('video');
 const cursor = $('cursor');
 const hint = $('hint');
 const debug = new URLSearchParams(location.search).has('debug') ? $('debug') : null;
+/** Fingers rather than a mouse and keyboard: other words, and the system's share sheet. */
+const touch = matchMedia('(pointer: coarse)');
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 type Mode = 'intro' | 'starting' | 'camera' | 'demo';
@@ -33,6 +36,7 @@ try {
 } catch (error) {
   showError((error as Error).message);
   document.body.dataset.mode = 'unsupported';
+  $('welcome').classList.add('shown');
   throw error;
 }
 const room = paintRoom();
@@ -46,6 +50,7 @@ let stream: MediaStream | null = null;
 let ear: Ear | null = null;
 let eye: Eye | null = null;
 let eyeLoading: Promise<Eye> | null = null;
+let tracking: 'loading' | 'ready' | 'failed' = 'loading';
 
 // ---- Fog and strokes -------------------------------------------------------
 
@@ -62,6 +67,7 @@ function resize() {
   glass.resize(canvas.clientWidth, canvas.clientHeight);
   grid.resize(glass.aspect);
   stickers.fit(before, glass.aspect);
+  drips.shift((glass.aspect - before) / 2);
   applyMessage();
 }
 
@@ -71,12 +77,36 @@ function resize() {
 let message: Message | null = null;
 /** The message being written, or null when not composing. */
 let draft: Message | null = null;
+/** A cancelled draft, in case that was a mistake. */
+let kept: Message | null = null;
+let mask: Mask | null = null;
+/** The link this person made themselves. */
+let ownCode = '';
+/** Breath has uncovered all of the message. */
+let revealed = false;
 
 function applyMessage() {
   const shown = draft ?? message;
   glass.reveal = draft !== null;
-  glass.setSecret(shown && !isEmpty(shown) ? paintMask(shown, glass.aspect, BRUSH) : null);
+  mask = shown && !isEmpty(shown) ? paintMask(shown, glass.aspect, BRUSH) : null;
+  glass.setSecret(mask && mask.canvas);
+  // The handwriting loads when it is first needed.
+  if (shown?.text && !document.fonts.check(`100px ${FONT}`, shown.text)) {
+    document.fonts.load(`100px ${FONT}`, shown.text).then((faces) => {
+      if (!faces.length) return;
+      if (draft) redrawDraft();
+      else applyMessage();
+    }, () => {});
+  }
 }
+
+/** How wide a breath has to spread from `at` to bring out the whole message. */
+function messageReach(at: Point): number {
+  if (!message || !mask) return 0;
+  return Math.hypot(Math.abs(at.x - glass.aspect / 2) + mask.halfWidth, Math.abs(at.y - 0.5) + mask.halfHeight);
+}
+
+const messageIsMine = () => location.hash === `#m=${ownCode}`;
 
 /** Fog over everything, so undone strokes and deleted letters disappear. */
 function redrawDraft() {
@@ -95,13 +125,16 @@ function record(): (p: Point) => boolean {
     if (draft !== target) return false;
     // Thin as we go, so the limit counts points that will be in the link.
     if (last && Math.hypot(p.x - last.x, p.y - last.y) < 0.006) return true;
-    if (target.strokes.flat().length >= MAX_POINTS) return false;
+    if (isFull(target, last === null)) return false;
     if (!last) target.strokes.push(stroke);
     last = p;
     stroke.push({ x: p.x - glass.aspect / 2, y: p.y - 0.5 });
     return true;
   };
 }
+
+const isFull = (m: Message, newStroke = true) =>
+  m.strokes.flat().length >= MAX_POINTS || (newStroke && m.strokes.length >= MAX_STROKES);
 
 const messageInput = $<HTMLInputElement>('message-text');
 
@@ -110,8 +143,9 @@ function compose() {
   cancelPhoto();
   closePhoto();
   decorating = false;
-  draft = { text: '', strokes: [], width: glass.aspect };
-  messageInput.value = '';
+  draft = { text: '', strokes: [], ...kept, width: glass.aspect };
+  messageInput.value = draft.text;
+  $('message-remove').hidden = !message;
   clearing = 0;
   drips.clear();
   redrawDraft();
@@ -120,14 +154,21 @@ function compose() {
 }
 
 function endCompose() {
+  kept = draft && !isEmpty(draft) ? draft : null;
   draft = null;
   handPen.end();
   for (const { grip } of pointers.values()) grip?.release(0, false);
   pointers.clear();
   applyMessage();
   clearing = 0.5;
-  showPanels();
-  (document.activeElement as HTMLElement | null)?.blur();
+  showPanels($('message'));
+}
+
+function removeMessage() {
+  history.replaceState(null, '', location.pathname + location.search);
+  readLink();
+  endCompose();
+  say('The message is gone from this mirror');
 }
 
 async function shareMessage() {
@@ -138,10 +179,24 @@ async function shareMessage() {
   const code = encode(draft);
   // The address bar holds the link too, in case copying is blocked.
   history.replaceState(null, '', `#m=${code}`);
-  message = decode(code);
+  ownCode = code;
+  readLink();
   const url = location.href;
   endCompose();
+  kept = null;
   hasBreathed = hasDrawn = false;
+  if (touch.matches && navigator.share) {
+    try {
+      await navigator.share({ title: 'Fog Mirror', text: 'Breathe on the glass…', url });
+      say('Breathe to see what they’ll see');
+      return;
+    } catch (error) {
+      if ((error as DOMException).name === 'AbortError') {
+        say('Not sent. The link is in your address bar');
+        return;
+      }
+    }
+  }
   try {
     await navigator.clipboard.writeText(url);
     say('Link copied. Breathe to see what they’ll see');
@@ -151,10 +206,14 @@ async function shareMessage() {
 }
 
 function readLink() {
-  message = decode(/^#m=([\w-]+)$/.exec(location.hash)?.[1] ?? '');
-  $('tagline').textContent = message
-    ? 'Someone left you a message. Breathe on the glass to read it.'
-    : 'Breathe on the glass, then pinch to draw in the fog.';
+  // Chat apps like to pull the punctuation after a link into it.
+  const code = /^#m=([\w-]*)/.exec(location.hash)?.[1];
+  message = decode(code ?? '');
+  revealed = false;
+  $('tagline').textContent = message && messageIsMine() ? 'Your message is on the glass. Breathe to see it.'
+    : message ? 'Someone left you a message. Breathe on the glass to read it.'
+      : code !== undefined ? 'This message link is incomplete. Ask for it again, or just breathe and draw.'
+        : 'Breathe on the glass, then draw in the fog.';
   if (!draft) applyMessage();
 }
 addEventListener('hashchange', readLink);
@@ -217,7 +276,7 @@ function closePhoto() {
   if (!photoBlob) return;
   URL.revokeObjectURL($<HTMLAnchorElement>('photo-save').href);
   photoBlob = null;
-  showPanels();
+  showPanels($('photo'));
 }
 
 // ---- Title screen ----------------------------------------------------------
@@ -233,7 +292,9 @@ function showIntroFog() {
   introPen.end();
   glass.fill(1);
   grid.fill(1);
-  introStrokes = handwriting(glass.aspect);
+  // Beside the card when there's no room above it.
+  const beside = matchMedia('(max-height: 30rem) and (orientation: landscape)').matches;
+  introStrokes = handwriting(glass.aspect, glass.aspect * (beside ? 0.25 : 0.5));
   intro = [];
   if (reducedMotion.matches) while (writeIntro());
 }
@@ -342,7 +403,7 @@ function noteDrawing() {
   drawnAt = performance.now();
 }
 
-interface PointerPen { grip: Grip | null; pen: Stroke; trace: (p: Point) => boolean; dripping: number }
+interface PointerPen { grip: Grip | null; pen: Stroke; trace: (p: Point) => boolean; dripping: number; last: Point }
 const pointers = new Map<number, PointerPen>();
 const toGlass = (e: PointerEvent): Point => {
   const box = canvas.getBoundingClientRect();
@@ -353,8 +414,14 @@ canvas.addEventListener('pointerdown', (e) => {
   const wide = e.shiftKey && !draft;
   const p = toGlass(e);
   const grip = wide ? null : grabSticker(p);
-  const pointer = { grip, pen: new Stroke(wide ? WIDE_BRUSH : BRUSH, 3), trace: record(), dripping: wide ? 0.15 : 1 };
+  const pointer = { grip, pen: new Stroke(wide ? WIDE_BRUSH : BRUSH, 3), trace: record(), dripping: wide ? 0.15 : 1, last: p };
   pointers.set(e.pointerId, pointer);
+  // Two fingers wipe a wide patch, like Shift with a mouse.
+  const free = [...pointers.values()].filter((q) => !q.grip);
+  if (!draft && free.length > 1) {
+    for (const q of free) { q.pen.radius = WIDE_BRUSH; q.dripping = 0.15; }
+    hasWiped = true;
+  }
   if (grip) grip.move(p, performance.now());
   else if (pointer.trace(p)) wipe(pointer.pen.add(p), pointer.dripping);
   if (wide) hasWiped = true;
@@ -369,6 +436,9 @@ canvas.addEventListener('pointermove', (e) => {
   const samples = e.getCoalescedEvents?.() ?? [];
   for (const s of samples.length ? samples : [e]) {
     const p = toGlass(s);
+    // Fast mice send far more points than anyone can see.
+    if (dist(p, pointer.last) < 0.002) continue;
+    pointer.last = p;
     if (pointer.trace(p)) wipe(pointer.pen.add(p), pointer.dripping);
   }
   noteDrawing();
@@ -390,7 +460,8 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   spaceHeld = true;
 });
-addEventListener('keyup', (e) => { if (e.code === 'Space') spaceHeld = false; });
+// Any key: Enter on Breathe may be released after its panel has gone.
+addEventListener('keyup', () => { spaceHeld = false; });
 addEventListener('blur', () => { spaceHeld = false; });
 // The demo's on-screen equivalent, for phones and mice.
 $('breathe').addEventListener('pointerdown', (e) => {
@@ -400,7 +471,6 @@ $('breathe').addEventListener('pointerdown', (e) => {
 for (const type of ['pointerup', 'pointercancel'] as const) $('breathe').addEventListener(type, () => { spaceHeld = false; });
 $('breathe').addEventListener('contextmenu', (e) => e.preventDefault());
 $('breathe').addEventListener('keydown', (e) => { if (e.code === 'Space' || e.code === 'Enter') spaceHeld = true; });
-$('breathe').addEventListener('keyup', () => { spaceHeld = false; });
 
 // ---- Frame loop ------------------------------------------------------------
 
@@ -412,9 +482,12 @@ let lastSight = 0;
 let breathSeconds = 0;
 let looking = 0;
 let rainClock = 40;
+let runningSince = 0;
+let contextLost = false;
 
 function frame(now: number) {
   requestAnimationFrame(frame);
+  if (contextLost) return;
   const dt = Math.min(0.1, Math.max(0.001, (now - lastFrame) / 1000));
   lastFrame = now;
 
@@ -424,7 +497,13 @@ function frame(now: number) {
     glass.setImage(video, w, h);
     if (eye) {
       const t = performance.now();
-      const sight = eye.look(video, t, pinch.pinched || fist.wiping ? 6 : handSeen ? 3 : 2);
+      let sight: Sight = {};
+      try {
+        sight = eye.look(video, t, pinch.pinched || fist.wiping ? 6 : handSeen ? 3 : 2);
+      } catch (error) {
+        console.error(error);
+        loseTracking();
+      }
       looking = performance.now() - t;
       if (sight.face !== undefined) mouth = sight.face && readMouth(sight.face, w / h);
       if (sight.hand !== undefined) {
@@ -446,10 +525,16 @@ function frame(now: number) {
       ? videoToGlass(mouth.center, width / height, glass.aspect)
       : { x: glass.aspect / 2, y: 0.5 };
     // The longer the breath, the wider it spreads.
-    const radius = 0.15 + 0.25 * (1 - Math.exp(-breathSeconds / 1.1));
+    const widest = Math.max(0.4, 0.9 * messageReach(at));
+    const radius = 0.15 + (widest - 0.15) * (1 - Math.exp(-breathSeconds / 1.1));
     puff = { ...at, radius, amount: strength * BREATH_RATE * dt };
     grid.breathe(puff);
     if (grid.coverage() > 0.03) hasBreathed = true;
+    if (message && mask && !revealed) {
+      const { halfWidth: w, halfHeight: h } = mask;
+      const middle = glass.aspect / 2;
+      revealed = grid.covers(middle - w, 0.5 - h, middle + w, 0.5 + h);
+    }
   }
 
   // The title screen stays fogged until someone starts.
@@ -462,14 +547,16 @@ function frame(now: number) {
   if (live && !reducedMotion.matches && mood.target.rain) drips.rain(mood.target.rain, dt, glass.aspect);
   stickers.update(dt, glass.aspect);
   if (!reducedMotion.matches) rainClock += dt;
+  // Faster than frost thins out, or it would never build up.
+  const creep = live && clearing <= 0 ? mood.frost * 0.09 * dt : 0;
   grid.evaporate(evaporation);
+  grid.creep(creep);
   glass.wipe(drips.update(dt, grid));
   glass.render(evaporation, puff, drips.list, {
     frost: mood.frost,
     night: mood.night,
     time: rainClock,
-    // Faster than frost thins out, or it would never build up.
-    creep: live && clearing <= 0 ? mood.frost * 0.09 * dt : 0,
+    creep,
     stickers: mode === 'intro' || mode === 'starting' ? [] : stickers.list,
   });
   if (capture) capturePhoto();
@@ -477,6 +564,7 @@ function frame(now: number) {
 
   if (debug) {
     debug.textContent = [
+      `fog      ${(grid.coverage() * 100).toFixed(0)}% of the glass${message ? revealed ? ', message shown' : ', message hidden' : ''}`,
       `frame    ${(dt * 1000).toFixed(1)} ms`,
       `vision   ${looking.toFixed(1)} ms`,
       `mouth    ${mouth ? `${mouth.open.toFixed(2)} open, ${mouth.width.toFixed(2)} wide` : 'none'}`,
@@ -498,13 +586,28 @@ function setMode(next: Mode) {
   showPanels();
 }
 
-/** One panel at a time sits at the bottom of the glass. */
-function showPanels() {
+// Keyboard focus must not stay behind in a panel that is gone. With a mouse or finger it
+// must not move at all: Space is for breathing.
+let byKeyboard = false;
+addEventListener('keydown', () => { byKeyboard = true; }, true);
+addEventListener('pointerdown', () => { byKeyboard = false; }, true);
+let shownPanel = '';
+const FIRST: Record<string, string> = { welcome: 'start', toolbar: 'breathe', 'photo-card': 'photo-save' };
+
+/** One panel at a time sits at the bottom of the glass. `next` is what to focus in it. */
+function showPanels(next?: HTMLElement) {
+  spaceHeld = false;
   const panel = !running() ? 'welcome' : draft ? 'composer' : photoBlob ? 'photo-card' : decorating ? 'decorate' : 'toolbar';
   for (const id of ['welcome', 'toolbar', 'composer', 'photo-card', 'decorate']) {
     $(id).classList.toggle('shown', id === panel);
     $(id).inert = id !== panel;
   }
+  if (panel === shownPanel) return;
+  const first = shownPanel === '';
+  shownPanel = panel;
+  if (byKeyboard && !first) {
+    (next ?? (panel === 'decorate' ? document.querySelector<HTMLElement>('[name="mood"]:checked')! : $(FIRST[panel] ?? 'message-text'))).focus();
+  } else if (panel !== 'composer') (document.activeElement as HTMLElement | null)?.blur();
 }
 
 // ---- Moods and stickers ----------------------------------------------------
@@ -525,12 +628,21 @@ ART.forEach((art, i) => {
   button.append(thumb);
   button.addEventListener('click', () => {
     const added = stickers.add(i, stickers.spot(glass.aspect));
-    say(added ? 'Drag it, or pinch to move it. Throw it off the edge to remove it' : 'The mirror is full. Remove a sticker first');
+    say(!added ? 'The mirror is full. Remove a sticker first'
+      : byKeyboard ? 'Arrow keys move it, Delete removes it'
+        : mode === 'camera' && tracking === 'ready' ? 'Drag it, or pinch to move it. Throw it off the edge to remove it'
+          : 'Drag it to move it. Throw it off the edge to remove it');
   });
   $('sticker-tray').append(button);
 });
 $('decorate-open').addEventListener('click', () => { cancelPhoto(); decorating = true; showPanels(); });
-$('decorate-done').addEventListener('click', () => { decorating = false; showPanels(); });
+$('sticker-tray').addEventListener('keydown', (e) => {
+  const step = e.shiftKey ? 0.1 : 0.02;
+  const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
+  if (dx || dy) { e.preventDefault(); stickers.nudge(dx * step, dy * step, glass.aspect); }
+  if (e.key === 'Delete' || e.key === 'Backspace') stickers.removeTop();
+});
+$('decorate-done').addEventListener('click', () => { decorating = false; showPanels($('decorate-open')); });
 $('stickers-clear').addEventListener('click', () => stickers.clear());
 
 let notice = '';
@@ -546,18 +658,30 @@ function updateHint() {
   const canWipe = hasDrawn && !hasWiped && performance.now() - drawnAt > 4000 && performance.now() - drawnAt < 11000;
   if (performance.now() < noticeUntil && running()) text = notice;
   else if (draft) {
-    text = draft.strokes.flat().length >= MAX_POINTS ? 'The glass is full. Undo a stroke to keep drawing' : 'Type below, or draw on the glass';
+    text = isFull(draft) ? 'The glass is full. Undo a stroke to keep drawing' : 'Type below, or draw on the glass';
   } else if (photoBlob) text = '';
-  else if (mode === 'demo') {
-    if (!hasBreathed) text = message ? 'Hold Breathe, or Space, to reveal the message' : 'Hold Breathe, or Space, to fog the glass';
-    else if (!hasDrawn) text = message ? '' : 'Drag to draw in the fog';
-    else if (canWipe) text = 'Hold Shift and drag to wipe a wide patch';
-  } else if (mode === 'camera') {
-    if (!eye) text = 'Getting ready to see your hands…';
-    else if (!hasBreathed) text = ear ? 'Open your mouth wide and breathe out: “haaa”' : 'No microphone. Open your mouth wide to fog the glass';
-    else if (!hasDrawn) text = message ? '' : 'Pinch your thumb and finger to draw';
-    else if (canWipe) text = 'To wipe, close your hand and move it over the glass';
+  else if (running()) {
+    const hands = mode === 'camera' && tracking !== 'failed';
+    const hold = touch.matches ? 'Hold the Breathe button' : 'Hold Breathe, or Space,';
+    // Someone whose breath isn't picked up shouldn't be left trying forever.
+    const stuck = performance.now() - runningSince > 15000;
+    if (hands && !eye) text = 'Getting ready to see your hands…';
+    else if (message && !revealed) {
+      text = hasBreathed ? 'Keep breathing…' : !hands || stuck ? `${hold} to reveal the message` : 'Breathe out with your mouth wide open: “haaa”';
+    } else if (message) text = '';
+    else if (!hasBreathed && !hasDrawn && grid.coverage() < 0.3) {
+      text = !hands || stuck ? `${hold} to fog the glass`
+        : ear ? 'Open your mouth wide and breathe out: “haaa”' : 'No microphone. Open your mouth wide to fog the glass';
+    } else if (!hasDrawn) text = hands ? 'Pinch your thumb and finger to draw' : touch.matches ? 'Draw in the fog with your finger' : 'Drag to draw in the fog';
+    else if (canWipe) {
+      text = hands ? 'To wipe, close your hand and move it over the glass'
+        : touch.matches ? 'Wipe a wide patch with two fingers' : 'Hold Shift and drag to wipe a wide patch';
+    } else if (!hasBreathed && grid.coverage() < 0.3) text = `${hold} for more fog`;
   }
+  const reply = message !== null && revealed && !messageIsMine();
+  const label = reply ? 'Write one back' : 'Message';
+  if ($('message').textContent !== label) $('message').textContent = label;
+  $('message').classList.toggle('primary', reply);
   // Keep the old words while the pill fades out.
   if (text && hint.textContent !== text) hint.textContent = text;
   hint.classList.toggle('visible', text !== '');
@@ -577,15 +701,26 @@ function cameraError(error: unknown): string {
 }
 
 function begin(next: 'camera' | 'demo') {
-  hasBreathed = hasDrawn = hasWiped = false;
-  clearing = 0.5;
+  hasBreathed = hasDrawn = hasWiped = revealed = false;
+  runningSince = performance.now();
+  // Without a camera the fog stays, so the first touch already draws. A hidden message only
+  // shows where fog settles anew.
+  if (next === 'camera' || message) clearing = 0.5;
+  else {
+    glass.fill(1);
+    grid.fill(1);
+  }
   drips.clear();
   introStrokes = [];
   intro = [];
   setMode(next);
 }
 
+/** Every start and stop gets a number, so what an earlier one was waiting for can tell it's over. */
+let session = 0;
+
 function stop() {
+  session++;
   cancelPhoto();
   capture = false;
   closePhoto();
@@ -606,6 +741,7 @@ function stop() {
   clearing = 0;
   handPen.end();
   palmPen.end();
+  handSeen = false;
   cursor.classList.remove('visible');
   setMode('intro');
   showIntroFog();
@@ -613,38 +749,84 @@ function stop() {
 
 $('start').addEventListener('click', async () => {
   if (mode !== 'intro') return;
+  const mine = ++session;
   showError('');
   setMode('starting');
+  let opened: MediaStream | null = null;
   try {
     if (!navigator.mediaDevices) throw new Error('insecure context');
-    stream = await openStream();
-    video.srcObject = stream;
-    await video.play();
+    opened = await openStream();
+    if (mine === session) {
+      video.srcObject = opened;
+      await video.play();
+    }
   } catch (error) {
-    stream?.getTracks().forEach((t) => t.stop());
-    stream = null;
+    opened?.getTracks().forEach((t) => t.stop());
+    if (mine !== session) return;
     showError(cameraError(error));
     setMode('intro');
     return;
   }
-  stream.getVideoTracks()[0].addEventListener('ended', stop);
-  ear = stream.getAudioTracks().length ? new Ear(stream) : null;
+  if (mine !== session) {
+    opened.getTracks().forEach((t) => t.stop());
+    return;
+  }
+  stream = opened;
+  stream.getVideoTracks()[0].addEventListener('ended', () => {
+    if (mine !== session) return;
+    stop();
+    showError('The camera was disconnected.');
+  });
+  try {
+    ear = stream.getAudioTracks().length ? new Ear(stream) : null;
+  } catch (error) {
+    console.error(error); // an open mouth still works without sound
+  }
   begin('camera');
+  void loadEye();
+});
+$('demo').addEventListener('click', () => {
+  // Also while the browser is still asking about the camera.
+  if (running()) return;
+  session++;
+  showError('');
+  begin('demo');
+});
+
+async function loadEye() {
   if (eye) return;
+  tracking = 'loading';
   try {
     eye = await (eyeLoading ??= Eye.load());
+    tracking = 'ready';
   } catch (error) {
     console.error(error);
     eyeLoading = null;
-    stop();
-    showError('Hand tracking could not load. Check your connection, then try again.');
+    tracking = 'failed';
+    if (mode === 'camera') say('Hand tracking couldn’t load. You can still draw on the glass and hold Breathe');
   }
-});
-$('demo').addEventListener('click', () => {
-  if (mode !== 'intro') return;
-  showError('');
-  begin('demo');
-  (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/** The tracker broke while running, for example with the graphics context. Try once more. */
+let lostTracking = 0;
+function loseTracking() {
+  try { eye?.close(); } catch { /* it is broken already */ }
+  eye = eyeLoading = null;
+  mouth = null;
+  if (++lostTracking < 3) void loadEye();
+  else tracking = 'failed';
+}
+
+// Nobody wants a camera left on in a forgotten tab.
+let awayTimer = 0;
+document.addEventListener('visibilitychange', () => {
+  clearTimeout(awayTimer);
+  if (!document.hidden || mode !== 'camera') return;
+  awayTimer = setTimeout(() => {
+    if (mode !== 'camera') return;
+    stop();
+    showError('The camera was turned off while you were away.');
+  }, 60_000);
 });
 $('clear').addEventListener('click', () => { clearing = 0.5; drips.clear(); });
 $('stop').addEventListener('click', stop);
@@ -661,18 +843,37 @@ $('message-undo').addEventListener('click', () => {
 });
 $('message-share').addEventListener('click', () => void shareMessage());
 $('message-cancel').addEventListener('click', endCompose);
+$('message-remove').addEventListener('click', removeMessage);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (draft) endCompose();
   else if (photoBlob) closePhoto();
-  else if (decorating) { decorating = false; showPanels(); } else cancelPhoto();
+  else if (decorating) { decorating = false; showPanels($('decorate-open')); } else cancelPhoto();
 });
 // After a mouse click, give Space back to breathing instead of the button.
 $('toolbar').addEventListener('click', (e) => { if (e.detail > 0) (document.activeElement as HTMLElement | null)?.blur(); });
 $<HTMLInputElement>('sensitivity').addEventListener('input', (e) => {
   breath.sensitivity = Number((e.target as HTMLInputElement).value);
 });
-canvas.addEventListener('webglcontextlost', () => location.reload());
+// The graphics card can drop everything at any time. Only the fog itself is lost with it.
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); contextLost = true; });
+canvas.addEventListener('webglcontextrestored', () => {
+  try {
+    glass = new Glass(canvas);
+  } catch (error) {
+    stop();
+    showError((error as Error).message);
+    return;
+  }
+  contextLost = false;
+  glass.setImage(room, room.width, room.height);
+  glass.resize(canvas.clientWidth, canvas.clientHeight);
+  applyMessage();
+  if (mode === 'intro' || mode === 'starting') showIntroFog();
+  else if (draft) redrawDraft();
+  else grid.fill(0);
+});
+if (touch.matches && navigator.share !== undefined) $('message-share').textContent = 'Send';
 
 if (debug) debug.hidden = false;
 readLink();

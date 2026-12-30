@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { videoToGlass } from '../src/geometry';
+import { fogWidth, videoToGlass } from '../src/geometry';
 import { LOST_GRACE_MS, PinchDetector, pinchRatio } from '../src/pinch';
 import { OneEuro, PenFilter, Stroke } from '../src/smoothing';
 
@@ -93,5 +93,30 @@ describe('smoothing', () => {
     }
     expect(segs.at(-1)).toMatchObject({ x1: 0.4, y1: 0.1 });
     expect(s.active).toBe(false);
+  });
+});
+
+describe('at the edges', () => {
+  it('a hand of no size is no pinch', () => {
+    expect(pinchRatio(Array.from({ length: 21 }, () => ({ x: 0.5, y: 0.5 })), 1)).toBe(Infinity);
+  });
+  it('crops the camera top and bottom on a glass wider than the picture', () => {
+    const p = videoToGlass({ x: 0.5, y: 0.75 }, 1, 2);
+    expect(p.y).toBeCloseTo(1);
+    expect(p.x).toBeCloseTo(1);
+  });
+  it('filters forget everything on reset', () => {
+    const a = new OneEuro();
+    const b = new PenFilter();
+    a.next(0, 0.03); a.next(1, 0.03); a.reset();
+    b.next({ x: 0, y: 0 }, 0.03); b.next({ x: 1, y: 1 }, 0.03); b.reset();
+    expect(a.next(5, 0.03)).toBe(5);
+    expect(b.next({ x: 5, y: 5 }, 0.03)).toEqual({ x: 5, y: 5 });
+    expect(b.next({ x: 5, y: 5 }, 0.03)).toEqual({ x: 5, y: 5 });
+  });
+  it('very wide windows stay within what graphics cards allow', () => {
+    expect(fogWidth(1.5)).toBe(1080);
+    expect(fogWidth(100)).toBe(4096);
+    expect(fogWidth(0)).toBe(1);
   });
 });

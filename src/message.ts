@@ -1,4 +1,4 @@
-import { clamp, dist, type Point } from './geometry';
+import { clamp, dist, fogWidth, type Point } from './geometry';
 
 /**
  * A hidden message. Stroke points are in glass units measured from the middle of
@@ -13,7 +13,7 @@ export interface Message {
 
 export const MAX_TEXT = 60;
 export const MAX_POINTS = 1200;
-const MAX_STROKES = 200;
+export const MAX_STROKES = 200;
 const VERSION = 1;
 const GRID = 400;
 const LIMIT = 4;
@@ -123,16 +123,22 @@ export function wrap(text: string, max = 12): string[] {
   return lines;
 }
 
+export const FONT = '"Patrick Hand", "Segoe Print", "Bradley Hand", "Chalkboard SE", cursive';
+
+/** The painted message, and how far it reaches from the middle of the glass. */
+export interface Mask { canvas: HTMLCanvasElement; halfWidth: number; halfHeight: number }
+
 /** White where a finger touched the glass. On the glass it was written on, it lands
  * exactly where it was drawn; on a narrower one it shrinks to fit. */
-export function paintMask(m: Message, aspect: number, brush: number): HTMLCanvasElement {
+export function paintMask(m: Message, aspect: number, brush: number): Mask {
   const canvas = document.createElement('canvas');
   canvas.height = 720;
-  canvas.width = Math.max(1, Math.round(720 * aspect));
+  // Very wide windows get fewer pixels per unit instead of a texture the GPU refuses.
+  canvas.width = fogWidth(aspect);
   const c = canvas.getContext('2d')!;
   c.fillRect(0, 0, canvas.width, canvas.height);
   const lines = wrap(m.text);
-  c.font = `600 100px "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", cursive`;
+  c.font = `100px ${FONT}`;
   const widest = Math.max(1, ...lines.map((l) => c.measureText(l).width)) / 100;
   // Small enough that one long breath covers it.
   const size = Math.min(0.12, 0.62 / Math.max(1, lines.length), (m.width * 0.9) / widest);
@@ -141,7 +147,7 @@ export function paintMask(m: Message, aspect: number, brush: number): HTMLCanvas
   const narrower = aspect < m.width - 0.01;
   const fit = narrower ? Math.min(1, (aspect * 0.47) / Math.max(halfText, halfStrokes, 1e-6)) : 1;
   c.translate(canvas.width / 2, canvas.height / 2);
-  c.scale(720 * fit, 720 * fit);
+  c.scale((canvas.width / aspect) * fit, 720 * fit);
   c.strokeStyle = c.fillStyle = '#fff';
   c.lineWidth = brush * 1.8;
   c.lineCap = c.lineJoin = 'round';
@@ -158,6 +164,13 @@ export function paintMask(m: Message, aspect: number, brush: number): HTMLCanvas
   c.scale(size / 100, size / 100);
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  lines.forEach((l, i) => c.fillText(l, 0, (i - (lines.length - 1) / 2) * 120));
-  return canvas;
+  // Thickened to about the width of a finger.
+  c.lineWidth = 7;
+  lines.forEach((l, i) => {
+    const y = (i - (lines.length - 1) / 2) * 120;
+    c.fillText(l, 0, y);
+    c.strokeText(l, 0, y);
+  });
+  const tallest = m.strokes.flat().reduce((h, p) => Math.max(h, Math.abs(p.y) + brush), lines.length * size * 0.6);
+  return { canvas, halfWidth: Math.max(halfText, halfStrokes) * fit, halfHeight: tallest * fit };
 }

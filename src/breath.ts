@@ -81,6 +81,8 @@ export function readMouth(face: readonly Point[], videoAspect: number): Mouth {
 
 export interface Sound { db: number; voicing: number }
 
+/** Quieter than any real microphone in any real room. */
+const SILENCE_DB = -90;
 const MOUTH_OPEN = 0.16;
 /** A mouth held this wide is a "ha" by itself, even if voiced or if the mic hears nothing. */
 const MOUTH_WIDE = 0.45;
@@ -93,6 +95,8 @@ const MAX_VOICING = 0.55;
 /** Breath evidence, in ms: start at START_MS, stop at zero, never bank more than MAX_MS. */
 const START_MS = 100;
 const MAX_MS = 240;
+/** The most one frame can add, or a single one would be enough on a slow computer. */
+const FRAME_MS = 60;
 /** Voiced sound cancels evidence this much faster, so the "s" in speech never adds up. */
 const VOICED_PENALTY = 3;
 
@@ -117,6 +121,9 @@ export class BreathDetector {
 
   update(mouth: Mouth | null, sound: Sound | null, dt: number): number {
     const ms = dt * 1000;
+    // A muted mic sends pure silence, and a broken one can send NaN. Neither says how loud
+    // the room is, and learning from them would make ordinary noise sound like breath.
+    if (sound && !(sound.db > SILENCE_DB)) sound = null;
     const open = mouth !== null && mouth.open > MOUTH_OPEN;
     const pursed = mouth !== null && !open && mouth.width < PURSED;
     let heard = 0;
@@ -132,7 +139,7 @@ export class BreathDetector {
       this.trackNoise(sound.db, open || pursed, dt);
     }
 
-    if (heard > 0) this.evidence = Math.min(MAX_MS, this.evidence + ms);
+    if (heard > 0) this.evidence = Math.min(MAX_MS, this.evidence + Math.min(ms, FRAME_MS));
     else this.evidence = Math.max(0, this.evidence - ms * (voiced ? VOICED_PENALTY : 1));
     if (this.evidence >= START_MS) this.active = true;
     else if (this.evidence === 0) this.active = false;
