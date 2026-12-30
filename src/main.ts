@@ -799,6 +799,7 @@ async function loadEye() {
   try {
     eye = await (eyeLoading ??= Eye.load());
     tracking = 'ready';
+    runningSince = performance.now(); // loading was not their fault
   } catch (error) {
     console.error(error);
     eyeLoading = null;

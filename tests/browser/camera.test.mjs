@@ -29,6 +29,18 @@ describe('camera', { concurrency: 2 }, () => {
     assert.equal(await live(p), 0);
   });
 
+  test('after a slow download, it still asks for a breath first', async (t) => {
+    const p = await open(t, url, { init: () => { const real = performance.now.bind(performance); window.skip = 0; performance.now = () => real() + window.skip; } });
+    let go;
+    const slow = new Promise((r) => { go = r; });
+    await p.route('**/models/*', async (r) => { await slow; await r.continue(); });
+    await p.click('#start');
+    await until(p, () => /Getting ready/.test(document.querySelector('#hint').textContent));
+    await p.evaluate(() => { window.skip = 20000; });
+    go();
+    await until(p, () => /breathe out/.test(document.querySelector('#hint').textContent), null, 40_000);
+  });
+
   test('without hand tracking the mirror still works', async (t) => {
     const p = await open(t, url);
     await p.route('**/models/hand_landmarker.task', (r) => r.abort());
