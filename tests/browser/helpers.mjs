@@ -52,3 +52,29 @@ export const drag = async (page, points) => {
   for (const p of points.slice(1)) await page.mouse.move(...p, { steps: 6 });
   await page.mouse.up();
 };
+
+/**
+ * Pass as `init` to run the page on its own clock, so a slow computer gives the same result as a
+ * fast one. `run` then plays the page until `check` holds and returns how many seconds that took.
+ */
+export const ownClock = () => {
+  let queue = [];
+  let now = 1000;
+  performance.now = () => now;
+  window.requestAnimationFrame = (f) => queue.push(f);
+  window.play = (check, limit) => {
+    const from = now;
+    while (!check() && now - from < limit * 1000) {
+      now += 1000 / 30;
+      const due = queue;
+      queue = [];
+      for (const f of due) f(now);
+    }
+    return (now - from) / 1000;
+  };
+};
+export const run = async (page, check, limit) => {
+  const seconds = await page.evaluate(`play(${check}, ${limit})`);
+  if (seconds >= limit) throw new Error(`not within ${limit} s: ${check}`);
+  return seconds;
+};

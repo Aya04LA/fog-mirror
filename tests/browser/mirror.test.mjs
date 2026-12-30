@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { before, describe, test } from 'node:test';
-import { breathe, built, debug, devices, drag, hint, mode, open, until } from './helpers.mjs';
+import { built, debug, devices, drag, hint, mode, open, ownClock, run, until } from './helpers.mjs';
 
 let url;
 before(async () => { url = `${await built()}?debug`; });
 const { defaultBrowserType: _, ...phone } = devices['iPhone 13'];
 
-describe('mirror', { concurrency: 3 }, () => {
+describe('mirror', { concurrency: 2 }, () => {
   test('without a camera, the first drag draws in the fog that is already there', async (t) => {
     const p = await open(t, url);
     await p.click('#demo');
@@ -23,12 +23,17 @@ describe('mirror', { concurrency: 3 }, () => {
     await p.click('#message-share');
     await until(p, () => location.hash.length > 10);
     const link = p.url();
-    const reader = await open(t, link, { viewport: { width: 1200, height: 640 } });
+    // On its own clock: a breath is as long as a breath, however slowly this computer draws.
+    const reader = await open(t, link, { viewport: { width: 1200, height: 640 }, init: ownClock });
     assert.match(await reader.textContent('#tagline'), /Someone left you a message/);
     await reader.click('#demo');
-    await until(reader, () => /reveal the message/.test(document.querySelector('#hint').textContent));
-    await breathe(reader, () => /message shown/.test(document.querySelector('#debug').textContent));
-    await until(reader, () => document.querySelector('#message').textContent === 'Write one back');
+    await run(reader, () => /reveal the message/.test(document.querySelector('#hint').textContent), 3);
+    await reader.evaluate(() => play(() => false, 1));
+    await reader.dispatchEvent('#breathe', 'pointerdown', { pointerId: 1 });
+    const seconds = await run(reader, () => /message shown/.test(document.querySelector('#debug').textContent), 6);
+    t.diagnostic(`shown after ${seconds.toFixed(1)} s of breath`);
+    await reader.dispatchEvent('#breathe', 'pointerup', { pointerId: 1 });
+    await run(reader, () => document.querySelector('#message').textContent === 'Write one back', 1);
   });
 
   test('a message only counts as read once new fog has shown it', async (t) => {
