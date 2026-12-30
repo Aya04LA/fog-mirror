@@ -65,3 +65,7 @@ measurements and tradeoffs.
 Hand and face tracking by [MediaPipe](https://github.com/google-ai-edge/mediapipe) (Apache-2.0).
 Typed messages use [Patrick Hand](https://fonts.google.com/specimen/Patrick+Hand) by Patrick
 Wagesreiter (SIL Open Font License). Their licences are served with the site under `licenses/`.
+
+## Licence
+
+[MIT](LICENSE). MediaPipe and Patrick Hand keep their own licences, listed above.
