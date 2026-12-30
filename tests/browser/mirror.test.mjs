@@ -31,6 +31,23 @@ describe('mirror', { concurrency: 3 }, () => {
     await until(reader, () => document.querySelector('#message').textContent === 'Write one back');
   });
 
+  test('a message only counts as read once new fog has shown it', async (t) => {
+    const p = await open(t, `${url}#m=AQtoZWxsbyB0aGVyZaABAA`);
+    await p.click('#demo');
+    await p.dispatchEvent('#breathe', 'pointerdown', { pointerId: 1 }); // at once, in the old fog
+    let low = 100;
+    for (;;) {
+      const text = await debug(p);
+      low = Math.min(low, parseInt(text.match(/fog +(\d+)%/)[1]));
+      if (/message shown/.test(text)) break;
+      await p.waitForTimeout(50);
+    }
+    assert.ok(low < 20, `the glass never cleared: ${low}%`);
+    await until(p, () => document.querySelector('#message').textContent === 'Write one back');
+    const height = (id) => p.evaluate((i) => document.getElementById(i).offsetHeight, id);
+    assert.equal(await height('message'), await height('photo'));
+  });
+
   test('a message can be removed, and a cancelled draft comes back', async (t) => {
     const p = await open(t, url);
     await p.click('#demo');
@@ -46,7 +63,7 @@ describe('mirror', { concurrency: 3 }, () => {
     assert.equal(await p.inputValue('#message-text'), '');
     await p.click('#message-remove');
     assert.equal(new URL(p.url()).hash, '');
-    assert.doesNotMatch(await debug(p), /message/);
+    await until(p, () => !/message/.test(document.querySelector('#debug').textContent));
   });
 
   test('links survive punctuation, and broken ones say so', async (t) => {

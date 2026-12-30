@@ -70,6 +70,7 @@ button:active, .button:active { transform: scale(0.97); transition-duration: 60m
   transform: translate(-50%, 0);
 }
 #toolbar label { line-height: 1.2; }
+#toolbar button { white-space: nowrap; }
 #sensitivity { width: 7.5rem; min-width: 4rem; height: 2.75rem; accent-color: #f4f8f8; cursor: pointer; }
 [data-mode='demo'] :is(#toolbar label, #sensitivity) { display: none; }
 #breathe { touch-action: none; user-select: none; -webkit-user-select: none; }

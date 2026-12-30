@@ -530,7 +530,8 @@ function frame(now: number) {
     puff = { ...at, radius, amount: strength * BREATH_RATE * dt };
     grid.breathe(puff);
     if (grid.coverage() > 0.03) hasBreathed = true;
-    if (message && mask && !revealed) {
+    // Not while the fog from the first screen is still clearing: that never showed the message.
+    if (message && mask && !revealed && clearing <= 0) {
       const { halfWidth: w, halfHeight: h } = mask;
       const middle = glass.aspect / 2;
       revealed = grid.covers(middle - w, 0.5 - h, middle + w, 0.5 + h);
